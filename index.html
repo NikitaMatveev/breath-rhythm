@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Дыхание в ритме</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<main class="app">
+  <!-- Старт -->
+  <div id="scrStart">
+    <header>
+      <h1>Дыхание в ритме</h1>
+      <p class="sub">Вдыхайте носом и выдыхайте ртом вместе с эталоном. Темп будет меняться без предупреждения.</p>
+    </header>
+    <p id="browserWarn" class="warn" hidden></p>
+    <p id="startError" class="callout error" hidden></p>
+
+    <section>
+      <p class="callout"><strong>Нужны проводные наушники с микрофоном</strong> (например, Apple EarPods). Bluetooth-наушники не подходят.</p>
+      <button id="btnPermit" class="primary">Разрешить микрофон</button>
+      <p id="permitError" class="error" hidden></p>
+      <div id="micBlock" hidden>
+        <label>Микрофон <select id="micSelect"></select></label>
+        <label id="outLabel" hidden>Звук <select id="outSelect"></select></label>
+        <p id="micWarn" class="warn" hidden>В названии микрофона нет признаков гарнитуры. Проверьте, что выбран микрофон на проводе наушников, а не встроенный.</p>
+        <p class="hint">Держите пульт с микрофоном у подбородка, в <span id="micDist"></span> см от рта.</p>
+      </div>
+    </section>
+
+    <section id="setupBlock" class="locked">
+      <div class="row">Длительность <span class="seg" id="durSeg"></span> <span class="muted">+ 1 мин разогрева</span></div>
+      <div class="row"><label>Громкость эталона <input type="range" id="refVol" min="0" max="1" step="0.01" /> <span id="refVolVal" class="mono"></span></label>
+        <button id="btnTry">▶ Послушать</button></div>
+      <p id="dizzy" class="callout" hidden><strong>Перед первой сессией:</strong> если закружилась голова, остановитесь и дышите как обычно.</p>
+      <p><button id="btnStart" class="primary big">Начать</button></p>
+    </section>
+
+    <section class="debug">
+      <label><input type="checkbox" id="debugToggle" /> Режим отладки</label>
+      <div id="debugBlock" hidden>
+        <div class="row">Резкость смены темпа <span class="seg" id="sharpSeg"></span></div>
+        <p class="hint">В режиме отладки сессия записывает звук микрофона; после сессии можно скачать запись и журнал.</p>
+        <h3>Режим повтора</h3>
+        <p class="hint">Выберите WAV и JSON одной сессии: запись пройдёт через распознавание и оценку без живого дыхания.</p>
+        <label class="btn">Выбрать файлы <input type="file" id="replayFiles" multiple accept=".wav,.json" hidden /></label>
+        <span id="replayState" class="muted"></span>
+        <p class="hint">Инструменты разработки: <a href="./check.html">проверка оборудования</a> · <a href="./record.html">запись</a> · <a href="./label.html">разметка</a></p>
+      </div>
+    </section>
+  </div>
+
+  <!-- Сессия -->
+  <div id="scrRun" class="run" hidden>
+    <p id="runPhase" class="muted"></p>
+    <p id="runRemain" class="remain mono"></p>
+    <p id="runMsg" class="runMsg"></p>
+    <button id="btnStop">Стоп</button>
+    <div id="pauseBox" class="callout" hidden>
+      <p><strong>Пауза.</strong> <span id="pauseReason"></span></p>
+      <p class="hint">После продолжения 2 цикла не оцениваются, чтобы вы успели войти в ритм.</p>
+      <button id="btnResume" class="primary">Продолжить</button>
+    </div>
+  </div>
+
+  <!-- Итог -->
+  <div id="scrSummary" hidden>
+    <header><h1 id="sumTitle">Итог</h1><p id="sumSub" class="sub"></p></header>
+    <section>
+      <div class="bigstat"><span id="sumFails" class="big"></span><span class="muted">сбоев из расслышанных циклов</span></div>
+      <div class="tiles">
+        <div><span id="sumStreak" class="mid"></span><span class="muted">самая длинная серия в ритме</span></div>
+        <div><span id="sumNotHeard" class="mid"></span><span class="muted">циклов не расслышано</span></div>
+        <div><span id="sumEarly" class="mid"></span><span class="muted">поспешил</span></div>
+        <div><span id="sumLate" class="mid"></span><span class="muted">опоздал</span></div>
+      </div>
+      <p id="sumWarn" class="callout warn" hidden>Не расслышано больше 20% циклов — результат неточный. Проверьте, что микрофон у рта.</p>
+      <div id="chart"></div>
+      <p id="replayMatch" class="callout" hidden></p>
+      <div class="row">
+        <button id="btnAgain" class="primary">Ещё раз</button>
+        <button id="btnDlWav" hidden>Скачать запись (WAV)</button>
+        <button id="btnDlJournal" hidden>Скачать журнал (JSON)</button>
+      </div>
+    </section>
+  </div>
+</main>
+<script type="module" src="/src/app.ts"></script>
+</body>
+</html>

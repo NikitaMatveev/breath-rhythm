@@ -1,0 +1,582 @@
+import { CONFIG } from './config';
+import { renderChart } from './chart';
+import { looksLikeHeadset, micErrorText } from './devices';
+import { SessionAudio } from './engine';
+import { newSeed, planSession, type PlannedCycle } from './sequence';
+import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
+import { summarize, type CycleResult, type ScoreCycle } from './scoring';
+import { BreathPlayer, Beeper, playChime, type CycleInfo } from './synth';
+import { decodeWav, encodeWavInt16 } from './wav';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+type SharpKey = keyof typeof CONFIG.sharpness;
+
+const LS = {
+  vol: 'br.referenceVolume',
+  minutes: 'br.minutes',
+  debug: 'br.debug',
+  sharp: 'br.sharpness',
+  dizzySeen: 'br.dizzySeen',
+};
+
+// ---------- журнал ----------
+export interface Journal {
+  app: 'breath-rhythm';
+  version: 2;
+  createdAt: string;
+  seed: number;
+  sharpness: SharpKey;
+  minutes: number;
+  sampleRate: number;
+  hop: number;
+  hpHz: number;
+  sections: number;
+  microphone: string;
+  referenceVolume: number;
+  events: CoreEvent[];
+  thresholdDb: number | null;
+  calibs: CalibDecision[];
+  detections: { start: number; confirmed: number }[];
+  cycles: ScoreCycle[];
+  results: CycleResult[];
+  stoppedEarly: boolean;
+  config: typeof CONFIG;
+}
+
+// ---------- состояние страницы ----------
+let audio: SessionAudio | null = null;
+let player: BreathPlayer | null = null;
+let beeper: Beeper | null = null;
+let minutes = Number(localStorage.getItem(LS.minutes)) || CONFIG.sessionMinutes[0];
+let sharp: SharpKey = (localStorage.getItem(LS.sharp) as SharpKey) || 'low';
+let debug = localStorage.getItem(LS.debug) === '1';
+let live: LiveSession | null = null;
+let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
+
+// ---------- браузер ----------
+{
+  const ua = navigator.userAgent;
+  const mobile = /Android|iPhone|iPad|Mobile/.test(ua);
+  const chrome = /Chrome\//.test(ua) && !/Edg\/|OPR\/|YaBrowser|SamsungBrowser/.test(ua);
+  const w = $('browserWarn');
+  if (mobile) w.textContent = 'Телефоны не поддерживаются: нужен компьютер с Chrome и проводными наушниками.';
+  else if (!chrome) w.textContent = 'Приложение сделано для Chrome на компьютере. В этом браузере работа не гарантирована.';
+  w.hidden = !mobile && chrome;
+}
+$('micDist').textContent = CONFIG.micDistanceCm;
+
+// ---------- настройки на старте ----------
+function seg(el: HTMLElement, items: { key: string; label: string }[], cur: string, onPick: (k: string) => void) {
+  el.innerHTML = '';
+  for (const it of items) {
+    const b = document.createElement('button');
+    b.textContent = it.label;
+    b.className = it.key === cur ? 'on' : '';
+    b.onclick = () => {
+      el.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      onPick(it.key);
+    };
+    el.append(b);
+  }
+}
+seg($('durSeg'), CONFIG.sessionMinutes.map((m) => ({ key: String(m), label: `${m} мин` })), String(minutes), (k) => {
+  minutes = Number(k);
+  localStorage.setItem(LS.minutes, k);
+});
+seg(
+  $('sharpSeg'),
+  (Object.keys(CONFIG.sharpness) as SharpKey[]).map((k) => {
+    const p = CONFIG.sharpness[k];
+    return { key: k, label: `${p.name} (${fmtNum(p.stepMin)}–${fmtNum(p.stepMax)} с)` };
+  }),
+  sharp,
+  (k) => {
+    sharp = k as SharpKey;
+    localStorage.setItem(LS.sharp, k);
+  },
+);
+const debugToggle = $<HTMLInputElement>('debugToggle');
+debugToggle.checked = debug;
+$('debugBlock').hidden = !debug;
+debugToggle.addEventListener('change', () => {
+  debug = debugToggle.checked;
+  localStorage.setItem(LS.debug, debug ? '1' : '0');
+  $('debugBlock').hidden = !debug;
+});
+$('dizzy').hidden = localStorage.getItem(LS.dizzySeen) === '1';
+
+const refVol = $<HTMLInputElement>('refVol');
+refVol.value = localStorage.getItem(LS.vol) ?? String(CONFIG.referenceVolume);
+const syncVol = () => {
+  $('refVolVal').textContent = `${Math.round(Number(refVol.value) * 100)}%`;
+  localStorage.setItem(LS.vol, refVol.value);
+  player?.setVolume(Number(refVol.value));
+};
+refVol.addEventListener('input', syncVol);
+syncVol();
+
+// ---------- микрофон ----------
+$('btnPermit').addEventListener('click', async () => {
+  $('permitError').hidden = true;
+  try {
+    await ensureAudio();
+    await openMic();
+    $('btnPermit').hidden = true;
+    $('micBlock').hidden = false;
+    $('setupBlock').classList.remove('locked');
+  } catch (e) {
+    $('permitError').textContent = micErrorText(e);
+    $('permitError').hidden = false;
+  }
+});
+
+async function ensureAudio() {
+  audio ??= await SessionAudio.create();
+  await audio.ctx.resume();
+  player ??= new BreathPlayer(audio.ctx);
+  beeper ??= new Beeper(audio.ctx);
+}
+
+async function openMic(deviceId?: string) {
+  if (!audio) return;
+  const track = await audio.openMic(deviceId);
+  const devs = await navigator.mediaDevices.enumerateDevices();
+  const mics = devs.filter((d) => d.kind === 'audioinput');
+  const sel = $<HTMLSelectElement>('micSelect');
+  sel.innerHTML = '';
+  const cur = track.getSettings().deviceId;
+  for (const d of mics) sel.add(new Option(d.label || 'Микрофон без названия', d.deviceId, false, d.deviceId === cur));
+  $('micWarn').hidden = looksLikeHeadset(track.label);
+  if (audio.canChooseOutput) {
+    const outs = devs.filter((d) => d.kind === 'audiooutput');
+    const os = $<HTMLSelectElement>('outSelect');
+    const prev = os.value;
+    os.innerHTML = '';
+    for (const d of outs) os.add(new Option(d.label || 'Устройство без названия', d.deviceId, false, d.deviceId === prev));
+    $('outLabel').hidden = outs.length < 2;
+  }
+}
+$('micSelect').addEventListener('change', (e) => openMic((e.target as HTMLSelectElement).value));
+$('outSelect').addEventListener('change', (e) => audio?.setOutput((e.target as HTMLSelectElement).value).catch((err) => alert(String(err))));
+
+$('btnTry').addEventListener('click', () => {
+  if (!player || live) return;
+  if (player.playing) {
+    player.stop();
+    $('btnTry').textContent = '▶ Послушать';
+  } else {
+    player.nextCycleLen = () => CONFIG.warmupCycleSec;
+    player.onCycle = () => {};
+    player.onFinished = () => {};
+    player.lookaheadSec = 1.5;
+    player.setVolume(Number(refVol.value));
+    player.start();
+    $('btnTry').textContent = '■ Остановить';
+  }
+});
+
+// ---------- экраны ----------
+function show(id: 'scrStart' | 'scrRun' | 'scrSummary') {
+  for (const s of ['scrStart', 'scrRun', 'scrSummary']) $(s).hidden = s !== id;
+  window.scrollTo(0, 0);
+}
+
+function say(text: string) {
+  $('runMsg').textContent = text;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ru-RU';
+    u.rate = 0.95;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch {
+    /* голоса нет — остаётся текст */
+  }
+  setTimeout(() => {
+    if ($('runMsg').textContent === text) $('runMsg').textContent = '';
+  }, 6000);
+}
+
+// ---------- живая сессия ----------
+type Meta = { phase: 'warmup' | 'main'; tempoChange: PlannedCycle['tempoChange']; scored: boolean; item?: PlannedCycle; firstMain?: boolean };
+
+class LiveSession {
+  core!: SessionCore;
+  events: CoreEvent[] = [];
+  state: 'warmup' | 'main' | 'paused' | 'done' = 'warmup';
+  zeroCtx = 0;
+  seed = newSeed();
+  mainQueue: PlannedCycle[];
+  warmLeft: number;
+  extended = false;
+  aborted = false;
+  meta: Meta | null = null;
+  cycleId = 0;
+  unscoredLeft = 0;
+  scheduledMain: { item: PlannedCycle; start: number }[] = [];
+  lastEnd = 0;
+  endRec: number | null = null;
+  warmStartRec: number | null = null;
+  wakeLock: WakeLockSentinel | null = null;
+  frozenRemain = 0;
+
+  constructor(
+    private a: SessionAudio,
+    private p: BreathPlayer,
+    private b: Beeper,
+  ) {
+    const sp = CONFIG.sharpness[sharp];
+    const plan = planSession(this.seed, { warmupSec: CONFIG.warmupSec, mainSec: minutes * 60, stepMin: sp.stepMin, stepMax: sp.stepMax });
+    this.warmLeft = plan.filter((c) => c.phase === 'warmup').length;
+    this.mainQueue = plan.filter((c) => c.phase === 'main');
+  }
+
+  private log(e: CoreEvent) {
+    this.events.push(e);
+    return this.core.apply(e);
+  }
+
+  async start() {
+    const a = this.a, p = this.p;
+    const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
+    this.core = new SessionCore(hop, a.ctx.sampleRate);
+    this.core.scorer.onResult = (r) => {
+      if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
+    };
+    this.core.scorer.onNotHeard = () => say('Не слышу дыхание');
+    a.onLevel = (i, rms) => this.onLevel(i, rms);
+    this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record: debug });
+
+    p.stop();
+    p.lookaheadSec = 1.5;
+    p.nextCycleLen = () => this.nextLen();
+    p.onCycle = (c) => this.onCycle(c);
+    p.onFinished = (endCtx) => (this.endRec = endCtx - this.zeroCtx);
+    p.setVolume(Number(refVol.value));
+    p.start(a.ctx.currentTime + 0.4);
+    this.b.setVolume(CONFIG.beepVolume);
+    try {
+      this.wakeLock = await navigator.wakeLock?.request('screen');
+    } catch {
+      /* не критично */
+    }
+  }
+
+  private nextLen(): number | null {
+    if (this.aborted) return null;
+    if (this.warmLeft > 0) {
+      this.warmLeft--;
+      this.meta = { phase: 'warmup', tempoChange: null, scored: false };
+      return CONFIG.warmupCycleSec;
+    }
+    if (this.state === 'warmup') {
+      const from = Math.max((this.warmStartRec ?? 0) + CONFIG.calibSkipSec, this.core.lastT - CONFIG.warmupSec);
+      const d = this.log({ at: this.core.lastT, type: 'calib', from }) as CalibDecision;
+      if (!d.ok) {
+        if (!this.extended) {
+          this.extended = true;
+          this.warmLeft = Math.round(CONFIG.warmupExtendSec / CONFIG.warmupCycleSec) - 1;
+          say('Поднесите микрофон наушников ближе ко рту');
+          this.meta = { phase: 'warmup', tempoChange: null, scored: false };
+          return CONFIG.warmupCycleSec;
+        }
+        setTimeout(() =>
+          this.abort(
+            'Не удалось уверенно расслышать выдохи на разогреве. Проверьте, что выбран микрофон проводных наушников, поднесите пульт ближе ко рту (5–10 см) и выдыхайте ртом в микрофон.',
+          ),
+        );
+        return null;
+      }
+      this.state = 'main';
+      this.p.lookaheadSec = CONFIG.scheduleLookaheadSec;
+      const item = this.mainQueue.shift()!;
+      this.meta = { phase: 'main', tempoChange: item.tempoChange, scored: true, item, firstMain: true };
+      return item.lengthSec;
+    }
+    const item = this.mainQueue.shift();
+    if (!item) return null;
+    let scored = true;
+    if (this.unscoredLeft > 0) {
+      this.unscoredLeft--;
+      scored = false;
+    }
+    this.meta = { phase: 'main', tempoChange: item.tempoChange, scored, item };
+    return item.lengthSec;
+  }
+
+  private onCycle(c: CycleInfo) {
+    const m = this.meta!;
+    const start = c.start - this.zeroCtx;
+    if (this.warmStartRec === null) this.warmStartRec = start;
+    const cycle = {
+      id: this.cycleId++,
+      start,
+      exhaleStart: c.exhaleStart - this.zeroCtx,
+      lengthSec: c.end - c.start,
+      tempoChange: m.phase === 'main' ? m.tempoChange : null,
+      scored: m.scored,
+      phase: m.phase,
+    };
+    this.log({ at: this.core.lastT, type: 'cycle', cycle });
+    this.lastEnd = c.end - this.zeroCtx;
+    if (m.item) this.scheduledMain.push({ item: m.item, start });
+    if (m.firstMain) playChime(this.a.ctx, c.start - 0.05, 0.25);
+  }
+
+  private onLevel(i: number, rms: number) {
+    this.core.frame(i, rms);
+    if (this.state === 'main' && this.endRec !== null && this.core.lastT >= this.endRec + 0.7) this.finish(false);
+  }
+
+  remaining(): number {
+    if (this.state === 'paused') return this.frozenRemain;
+    const now = this.a.ctx.currentTime - this.zeroCtx;
+    const queued = this.warmLeft * CONFIG.warmupCycleSec + this.mainQueue.reduce((s, c) => s + c.lengthSec, 0);
+      return Math.max(0, this.lastEnd - now) + queued;
+  }
+
+  pause(reason: string) {
+    if (this.state === 'warmup') {
+      this.abort(`Разогрев прерван: ${reason}. Начните заново.`);
+      return;
+    }
+    if (this.state !== 'main') return;
+    this.frozenRemain = this.remaining();
+    this.p.stop();
+    const t = this.core.lastT;
+    this.log({ at: t, type: 'pause', reason });
+    // циклы, которые ещё не начались, вернутся в очередь
+    const back = this.scheduledMain.filter((s) => s.start > t).map((s) => s.item);
+    this.scheduledMain = this.scheduledMain.filter((s) => s.start <= t);
+    this.mainQueue.unshift(...back);
+    this.lastEnd = t;
+    this.endRec = null;
+    this.state = 'paused';
+    $('pauseReason').textContent = reason[0].toUpperCase() + reason.slice(1) + '.';
+    $('pauseBox').hidden = false;
+    $('runMsg').textContent = '';
+  }
+
+  async resume() {
+    if (this.state !== 'paused') return;
+    await this.a.ctx.resume();
+    if (!this.a.track || this.a.track.readyState !== 'live') {
+      try {
+        await openMic();
+      } catch (e) {
+        $('pauseReason').textContent = micErrorText(e);
+        return;
+      }
+    }
+    if (!this.mainQueue.length) {
+      this.finish(true);
+      return;
+    }
+    $('pauseBox').hidden = true;
+    this.unscoredLeft = CONFIG.resumeUnscoredCycles;
+    this.log({ at: this.core.lastT, type: 'resume' });
+    this.state = 'main';
+    this.p.lookaheadSec = CONFIG.scheduleLookaheadSec;
+    this.p.start(this.a.ctx.currentTime + 0.5);
+    try {
+      this.wakeLock = await navigator.wakeLock?.request('screen');
+    } catch {
+      /* не критично */
+    }
+  }
+
+  async stopPressed() {
+    if (this.state === 'warmup') {
+      await this.teardown();
+      show('scrStart');
+      return;
+    }
+    this.finish(true);
+  }
+
+  private async teardown() {
+    this.aborted = true;
+    this.state = 'done';
+    this.p.stop();
+    this.a.onLevel = () => {};
+    const chunks = await this.a.stop();
+    this.wakeLock?.release().catch(() => {});
+    live = null;
+    return chunks;
+  }
+
+  async abort(message: string) {
+    if (this.state === 'done') return;
+    await this.teardown();
+    $('startError').textContent = message;
+    $('startError').hidden = false;
+    show('scrStart');
+  }
+
+  async finish(early: boolean) {
+    if (this.state === 'done') return;
+    this.log({ at: this.core.lastT, type: 'stop' });
+    const chunks = await this.teardown();
+    const sc = this.core.scorer;
+    const journal: Journal = {
+      app: 'breath-rhythm',
+      version: 2,
+      createdAt: new Date().toISOString(),
+      seed: this.seed,
+      sharpness: sharp,
+      minutes,
+      sampleRate: this.a.ctx.sampleRate,
+      hop: this.core.hop,
+      hpHz: CONFIG.detectorHpHz,
+      sections: CONFIG.hpSections,
+      microphone: this.a.track?.label ?? '',
+      referenceVolume: Number(refVol.value),
+      events: this.events,
+      thresholdDb: this.core.thresholdDb,
+      calibs: this.core.calibs,
+      detections: this.core.detections,
+      cycles: sc.cycles,
+      results: sc.cycles.map((c) => sc.results.get(c.id)!).filter(Boolean),
+      stoppedEarly: early,
+      config: CONFIG,
+    };
+    lastDownload = { wav: debug && chunks.length ? encodeWavInt16(chunks, journal.sampleRate) : null, journal };
+    showSummary(this.core, journal, null);
+  }
+}
+
+$('btnStart').addEventListener('click', async () => {
+  if (!audio || !player || !beeper || live) return;
+  $('startError').hidden = true;
+  if (!audio.track || audio.track.readyState !== 'live') {
+    try {
+      await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+    } catch (e) {
+      $('startError').textContent = micErrorText(e);
+      $('startError').hidden = false;
+      return;
+    }
+  }
+  $('btnTry').textContent = '▶ Послушать';
+  localStorage.setItem(LS.dizzySeen, '1');
+  $('dizzy').hidden = true;
+  live = new LiveSession(audio, player, beeper);
+  $('pauseBox').hidden = true;
+  $('runMsg').textContent = '';
+  show('scrRun');
+  await live.start();
+  tick();
+});
+
+$('btnStop').addEventListener('click', () => live?.stopPressed());
+$('btnResume').addEventListener('click', () => live?.resume());
+
+function tick() {
+  if (!live) return;
+  const r = live.remaining();
+  $('runRemain').textContent = fmtTime(r);
+  $('runPhase').textContent = live.state === 'warmup' ? 'Разогрев' : live.state === 'paused' ? 'Пауза' : '';
+  requestAnimationFrame(tick);
+}
+
+// пауза: вкладка в фоне, смена аудиоустройства, отключение микрофона
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) live?.pause('вкладка ушла в фон');
+});
+navigator.mediaDevices?.addEventListener('devicechange', () => live?.pause('сменилось аудиоустройство'));
+setInterval(() => {
+  if (live && audio?.track && audio.track.readyState === 'ended') live.pause('микрофон отключился');
+}, 500);
+
+// ---------- итог ----------
+function showSummary(core: SessionCore, j: Journal, replay: null | { matches: boolean; details: string }) {
+  const results = core.scorer.scoredResults();
+  const s = summarize(results);
+  $('sumTitle').textContent = replay ? 'Итог повтора' : 'Итог';
+  const main = core.scorer.cycles.filter((c) => c.scored);
+  const from = core.scorer.cycles.find((c) => (c as ScoreCycle & { phase?: string }).phase === 'main')?.start ?? main[0]?.start ?? 0;
+  const lastC = core.scorer.cycles[core.scorer.cycles.length - 1];
+  const to = lastC ? lastC.start + lastC.lengthSec : from + 60;
+  $('sumSub').textContent = `${j.stoppedEarly ? 'Сессия остановлена · ' : ''}основная часть ${fmtTime(Math.max(0, to - from))} · ${s.total} ${plural(s.total, 'цикл', 'цикла', 'циклов')}`;
+  $('sumFails').textContent = `${s.fails} из ${s.heard}`;
+  $('sumStreak').textContent = String(s.longestStreak);
+  $('sumNotHeard').textContent = String(s.notHeard);
+  $('sumEarly').textContent = String(s.early);
+  $('sumLate').textContent = String(s.late);
+  $('sumWarn').hidden = !s.unreliable;
+  const changes = core.scorer.cycles
+    .filter((c) => c.tempoChange)
+    .map((c) => ({ t: c.start, kind: c.tempoChange! }));
+  renderChart($('chart'), results, changes, from, to);
+  const rm = $('replayMatch');
+  rm.hidden = !replay;
+  if (replay) {
+    rm.className = `callout ${replay.matches ? 'good' : 'badv'}`;
+    rm.textContent = replay.details;
+  }
+  $('btnDlWav').hidden = replay !== null || !lastDownload?.wav;
+  $('btnDlJournal').hidden = replay !== null || !debug;
+  show('scrSummary');
+}
+
+$('btnAgain').addEventListener('click', () => show('scrStart'));
+$('btnDlWav').addEventListener('click', () => lastDownload?.wav && download(lastDownload.wav, `session-${stamp(lastDownload.journal)}.wav`));
+$('btnDlJournal').addEventListener('click', () => {
+  if (!lastDownload) return;
+  download(new Blob([JSON.stringify(lastDownload.journal)], { type: 'application/json' }), `session-${stamp(lastDownload.journal)}.json`);
+});
+
+// ---------- режим повтора ----------
+$('replayFiles').addEventListener('change', async (ev) => {
+  const files = [...((ev.target as HTMLInputElement).files ?? [])];
+  (ev.target as HTMLInputElement).value = '';
+  const jf = files.find((f) => f.name.endsWith('.json'));
+  const wf = files.find((f) => f.name.endsWith('.wav'));
+  if (!jf || !wf) {
+    $('replayState').textContent = 'Нужны оба файла одной сессии: WAV и JSON.';
+    return;
+  }
+  $('replayState').textContent = 'Считаю…';
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const j = JSON.parse(await jf.text()) as Journal;
+    const { samples, sampleRate } = decodeWav(await wf.arrayBuffer());
+    const core = replay(j, samples, sampleRate);
+    const got = core.scorer.cycles.map((c) => core.scorer.results.get(c.id)).filter(Boolean);
+    const same = JSON.stringify(got) === JSON.stringify(j.results) && core.thresholdDb === j.thresholdDb;
+    const s1 = summarize(core.scorer.scoredResults());
+    const details = same
+      ? `Повтор совпадает с живой сессией: порог ${core.thresholdDb?.toFixed(1)} дБ, ${core.detections.length} выдохов, итог ${s1.fails} из ${s1.heard}.`
+      : `Повтор НЕ совпадает с живой сессией. Порог: живая ${j.thresholdDb?.toFixed(2)}, повтор ${core.thresholdDb?.toFixed(2)}; выдохов: ${j.detections.length} и ${core.detections.length}; результатов: ${j.results.length} и ${got.length}.`;
+    $('replayState').textContent = '';
+    lastDownload = null;
+    showSummary(core, j, { matches: same, details });
+  } catch (err) {
+    $('replayState').textContent = `Не удалось: ${err}`;
+  }
+});
+
+// ---------- мелочи ----------
+function fmtTime(s: number) {
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+}
+function plural(n: number, one: string, few: string, many: string) {
+  const a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return one;
+  if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return few;
+  return many;
+}
+function fmtNum(v: number) {
+  return String(v).replace('.', ',');
+}
+function stamp(j: Journal) {
+  return j.createdAt.replace(/[:.]/g, '-').slice(0, 19);
+}
+function download(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}

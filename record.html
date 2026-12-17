@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Дыхание в ритме — запись сессии</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<main>
+  <nav class="nav"><a href="./index.html">Сессия</a><a href="./check.html">0 · Оборудование</a><a href="./record.html" class="cur">1 · Запись</a><a href="./label.html">1 · Разметка</a></nav>
+  <header>
+    <h1>Запись сессии</h1>
+    <p class="sub">Этап 1 · запись для проверки распознавания</p>
+  </header>
+
+  <section id="setup">
+    <p class="callout"><strong>Нужны проводные наушники с микрофоном.</strong> Держите пульт так, как будете держать на занятиях, у подбородка, в <span id="micDist"></span> см от рта. Дышите вместе с эталоном: вдох носом, выдох ртом в микрофон.</p>
+    <p class="hint">Если закружилась голова, остановитесь и дышите как обычно.</p>
+    <button id="btnPermit" class="primary">Разрешить микрофон</button>
+    <p id="permitError" class="error" hidden></p>
+    <div id="form" hidden>
+      <label>Микрофон <select id="micSelect"></select></label>
+      <p id="micWarn" class="warn" hidden>В названии микрофона нет признаков гарнитуры. Проверьте, что выбран микрофон на проводе наушников.</p>
+      <div class="row" id="durations"></div>
+      <div class="row">
+        <button id="btnTry">▶ Послушать эталон</button>
+        <label>Громкость эталона <input type="range" id="refVol" min="0" max="1" step="0.01" /> <span id="refVolVal" class="mono"></span></label>
+      </div>
+      <div class="meterRow"><div class="meter"><div id="meterFill"></div></div><div id="meterDb" class="mono">— дБ</div></div>
+      <p><button id="btnStart" class="primary big">Начать</button></p>
+      <p class="hint">Сначала 1 минута разогрева в ровном темпе, затем короткий мягкий звук и основная часть: темп будет меняться без предупреждения. Запись сохраняется в этом браузере, её можно разметить на странице «Разметка».</p>
+    </div>
+  </section>
+
+  <section id="running" hidden class="run">
+    <p id="phase" class="muted"></p>
+    <p id="remain" class="remain mono"></p>
+    <div class="meterRow"><div class="meter"><div id="meterFill2"></div></div></div>
+    <p><button id="btnStop">Стоп</button></p>
+  </section>
+
+  <section id="done" hidden>
+    <h2>Сессия сохранена</h2>
+    <p id="doneText"></p>
+    <div class="row">
+      <a class="btn primary" href="./label.html" id="toLabel">Перейти к разметке</a>
+      <button id="btnAgain">Записать ещё</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Записано в этом браузере</h2>
+    <p id="savedList" class="muted">—</p>
+  </section>
+</main>
+<script type="module" src="/src/record.ts"></script>
+</body>
+</html>

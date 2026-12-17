@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Дыхание в ритме — разметка</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<main class="wide">
+  <nav class="nav"><a href="./index.html">Сессия</a><a href="./check.html">0 · Оборудование</a><a href="./record.html">1 · Запись</a><a href="./label.html" class="cur">1 · Разметка</a></nav>
+  <header>
+    <h1>Разметка выдохов</h1>
+    <p class="sub">Этап 1 · отметьте начала своих выдохов, инструмент сравнит их с найденными автоматически</p>
+  </header>
+
+  <section>
+    <h2>Записи</h2>
+    <table class="list" id="sessions"></table>
+    <p id="noSessions" class="muted" hidden>Записей пока нет. Запишите 3–5 сессий на странице «Запись».</p>
+    <div class="row">
+      <label class="btn">Загрузить запись (WAV + JSON) <input type="file" id="importFiles" multiple accept=".wav,.json" hidden /></label>
+    </div>
+  </section>
+
+  <section id="editor" hidden>
+    <h2 id="edTitle"></h2>
+    <div class="row">
+      <button id="btnPlay">▶ Слушать</button>
+      <span id="clock" class="mono"></span>
+      <span class="seg" id="zoom"></span>
+      <label>Показать анализ <select id="variantSel"></select></label>
+      <label><input type="checkbox" id="showDet" checked /> найденные выдохи</label>
+    </div>
+    <canvas id="overview" height="48"></canvas>
+    <canvas id="wave" height="300"></canvas>
+    <p class="legend">
+      <span class="sw lab"></span>ваша отметка
+      <span class="sw det"></span>найдено автоматически
+      <span class="sw ref"></span>выдох эталона
+      <span class="sw thr"></span>порог
+    </p>
+    <p class="hint"><strong>Как размечать:</strong> клик по записи — отметка начала выдоха; отметку можно перетащить; правый клик или Alt+клик — удалить. Пробел — слушать с курсора, <span class="kbd">M</span> — поставить отметку в текущий момент во время прослушивания, ← → — листать. Клик по полосе сверху — перейти к месту.</p>
+    <div class="row">
+      <label><input type="checkbox" id="complete" /> Разметка этой записи закончена</label>
+      <span id="labCount" class="muted"></span>
+      <button id="btnClear">Удалить все отметки</button>
+      <button id="btnExport">Скачать запись, журнал и разметку</button>
+      <button id="btnDelete" class="danger">Удалить запись</button>
+    </div>
+    <h3>Сравнение с разметкой этой записи</h3>
+    <table class="metrics" id="metricsOne"></table>
+  </section>
+
+  <section>
+    <h2>Итог по всем полностью размеченным записям</h2>
+    <p class="hint">Критерии перехода к этапу 2: найдено не меньше <span id="cRecall"></span> выдохов; ложных — не больше <span id="cFalse"></span> на 20 настоящих; ошибка начала выдоха не больше <span id="cErr"></span> с (у 90% выдохов).</p>
+    <table class="metrics" id="metricsAll"></table>
+    <p id="allNote" class="muted"></p>
+  </section>
+</main>
+<script type="module" src="/src/label.ts"></script>
+</body>
+</html>

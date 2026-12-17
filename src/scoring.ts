@@ -1,0 +1,194 @@
+import { CONFIG } from './config';
+
+// Оценка сбоев — без звука, только числа. Таблица «Что считается сбоем» из ТЗ.
+
+export type Outcome = 'ok' | 'early' | 'late' | 'missed';
+
+export interface ScoreCycle {
+  id: number;
+  /** Начало цикла (вдоха), с */
+  start: number;
+  /** Начало выдоха эталона, с */
+  exhaleStart: number;
+  lengthSec: number;
+  tempoChange: null | 'faster' | 'slower';
+  /** false — разогрев или первые циклы после паузы: результат не идёт в итог и без сигнала */
+  scored: boolean;
+}
+
+export interface CycleResult {
+  cycleId: number;
+  outcome: Outcome;
+  /** Отклонение начала выдоха человека от эталона, с: + позже, − раньше */
+  deviation: number | null;
+  /** Выдох был вне всех окон («далеко») */
+  far: boolean;
+  exhaleAt: number | null;
+  decidedAt: number;
+  scored: boolean;
+}
+
+export interface ScorerOptions {
+  windowSec?: number;
+  toleranceSec?: number;
+  /** Сколько ждать подтверждения выдоха после границы, прежде чем решить «не расслышан» */
+  finalizeDelaySec?: number;
+  promptAfter?: number;
+}
+
+export class Scorer {
+  readonly windowSec: number;
+  readonly toleranceSec: number;
+  readonly finalizeDelaySec: number;
+  readonly promptAfter: number;
+  /** Отсортированы по началу выдоха */
+  cycles: ScoreCycle[] = [];
+  results = new Map<number, CycleResult>();
+  paused = false;
+  private missedRun = 0;
+
+  /** Новый результат (для сигнала сбоя) */
+  onResult: (r: CycleResult) => void = () => {};
+  /** N нерасслышанных оцениваемых циклов подряд */
+  onNotHeard: () => void = () => {};
+
+  constructor(o: ScorerOptions = {}) {
+    this.windowSec = o.windowSec ?? CONFIG.windowSec;
+    this.toleranceSec = o.toleranceSec ?? CONFIG.toleranceSec;
+    this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
+    this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
+  }
+
+  addCycle(c: ScoreCycle) {
+    this.cycles.push(c);
+    this.cycles.sort((a, b) => a.exhaleStart - b.exhaleStart);
+  }
+
+  /** Подтверждённый выдох, начавшийся в момент start. */
+  exhale(start: number, now: number): CycleResult | null {
+    if (this.paused || !this.cycles.length) return null;
+    let best: ScoreCycle | null = null;
+    let bestD = Infinity;
+    for (const c of this.cycles) {
+      const d = Math.abs(start - c.exhaleStart);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (!best) return null;
+    // В окне или «далеко» — результат получает ближайший цикл, если у него ещё нет результата.
+    // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
+    if (this.results.has(best.id)) return null;
+    const dev = start - best.exhaleStart;
+    const outcome: Outcome = Math.abs(dev) <= this.toleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
+    return this.decide({
+      cycleId: best.id,
+      outcome,
+      deviation: dev,
+      far: Math.abs(dev) > this.windowSec,
+      exhaleAt: start,
+      decidedAt: now,
+      scored: best.scored,
+    });
+  }
+
+  /** Время идёт: закрывает циклы, к которым выдох уже не может относиться → «не расслышан». */
+  advance(now: number) {
+    for (let i = 0; i < this.cycles.length; i++) {
+      const c = this.cycles[i];
+      if (this.results.has(c.id)) continue;
+      if (now - this.boundary(i) < this.finalizeDelaySec) break;
+      this.decide({ cycleId: c.id, outcome: 'missed', deviation: null, far: false, exhaleAt: null, decidedAt: now, scored: c.scored });
+    }
+  }
+
+  /** После этой точки любой выдох ближе к следующему циклу, чем к этому. */
+  private boundary(i: number) {
+    const c = this.cycles[i], next = this.cycles[i + 1];
+    return next ? Math.max(c.exhaleStart + this.windowSec, (c.exhaleStart + next.exhaleStart) / 2) : c.exhaleStart + this.windowSec;
+  }
+
+  private decide(r: CycleResult): CycleResult {
+    this.results.set(r.cycleId, r);
+    if (r.scored) {
+      if (r.outcome === 'missed') {
+        if (++this.missedRun >= this.promptAfter) {
+          this.missedRun = 0;
+          this.onNotHeard();
+        }
+      } else this.missedRun = 0;
+    }
+    this.onResult(r);
+    return r;
+  }
+
+  /** Пауза: циклы, которые ещё не начались или не получили результат, отменяются. */
+  pause(t: number) {
+    this.paused = true;
+    this.missedRun = 0;
+    this.dropUndecided(t);
+  }
+
+  resume() {
+    this.paused = false;
+  }
+
+  /** Стоп посреди сессии: в итог идут только решённые циклы. */
+  stop(t: number) {
+    this.dropUndecided(t);
+  }
+
+  private dropUndecided(t: number) {
+    this.cycles = this.cycles.filter((c) => {
+      const keep = c.start <= t && this.results.has(c.id);
+      if (!keep) this.results.delete(c.id);
+      return keep;
+    });
+  }
+
+  /** Результаты оцениваемых циклов по порядку. */
+  scoredResults(): (CycleResult & { cycle: ScoreCycle })[] {
+    return this.cycles
+      .filter((c) => c.scored && this.results.has(c.id))
+      .map((c) => ({ ...this.results.get(c.id)!, cycle: c }));
+  }
+}
+
+export interface Summary {
+  total: number;
+  heard: number;
+  fails: number;
+  early: number;
+  late: number;
+  far: number;
+  ok: number;
+  notHeard: number;
+  longestStreak: number;
+  unreliable: boolean;
+}
+
+export function summarize(rs: { outcome: Outcome; far: boolean }[]): Summary {
+  let streak = 0, longest = 0;
+  const s: Summary = { total: rs.length, heard: 0, fails: 0, early: 0, late: 0, far: 0, ok: 0, notHeard: 0, longestStreak: 0, unreliable: false };
+  for (const r of rs) {
+    if (r.outcome === 'missed') {
+      s.notHeard++;
+      continue; // не прерывает и не удлиняет серию
+    }
+    s.heard++;
+    if (r.outcome === 'ok') {
+      s.ok++;
+      longest = Math.max(longest, ++streak);
+    } else {
+      s.fails++;
+      if (r.outcome === 'early') s.early++;
+      else s.late++;
+      if (r.far) s.far++;
+      streak = 0;
+    }
+  }
+  s.longestStreak = longest;
+  s.unreliable = rs.length > 0 && s.notHeard / rs.length > CONFIG.unreliableNotHeardShare;
+  return s;
+}

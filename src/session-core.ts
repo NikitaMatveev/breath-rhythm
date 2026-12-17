@@ -1,0 +1,113 @@
+import { CONFIG } from './config';
+import { calibrate, detect, type Calibration } from './analysis';
+import { ExhaleDetector, toDb } from './detector';
+import { LevelMeter, hopCenter } from './dsp';
+import { Scorer, type ScoreCycle } from './scoring';
+
+/** События, которые влияют на оценку и не выводятся из звука. В журнале, с меткой at — время последнего обработанного шага уровня. */
+export type CoreEvent =
+  | { at: number; type: 'cycle'; cycle: ScoreCycle & { phase: 'warmup' | 'main' } }
+  | { at: number; type: 'calib'; from: number }
+  | { at: number; type: 'pause'; reason: string }
+  | { at: number; type: 'resume' }
+  | { at: number; type: 'stop' };
+
+export interface CalibDecision {
+  ok: boolean;
+  calib: Calibration;
+  exhales: number;
+  from: number;
+  to: number;
+}
+
+/**
+ * Ядро сессии: уровень → детектор → оценка. Без звука и таймеров.
+ * Живая сессия и режим повтора кормят его одинаково, поэтому итог совпадает.
+ */
+export class SessionCore {
+  t: number[] = [];
+  db: number[] = [];
+  lastT = -1;
+  detector: ExhaleDetector | null = null;
+  thresholdDb: number | null = null;
+  readonly scorer = new Scorer();
+  detections: { start: number; confirmed: number }[] = [];
+  calibs: CalibDecision[] = [];
+  paused = false;
+
+  constructor(readonly hop: number, readonly sampleRate: number) {}
+
+  frame(i: number, rms: number) {
+    const t = hopCenter(i, this.hop, this.sampleRate);
+    const db = toDb(rms);
+    this.t.push(t);
+    this.db.push(db);
+    this.lastT = t;
+    if (this.detector && !this.paused) {
+      const ev = this.detector.push(t, db);
+      if (ev) {
+        this.detections.push(ev);
+        this.scorer.exhale(ev.start, t);
+      }
+    }
+    this.scorer.advance(t);
+  }
+
+  apply(e: CoreEvent): CalibDecision | void {
+    switch (e.type) {
+      case 'cycle':
+        this.scorer.addCycle(e.cycle);
+        return;
+      case 'calib': {
+        const to = this.lastT + 1e-6;
+        const l = { hopSec: this.hop / this.sampleRate, t: Float64Array.from(this.t), db: Float64Array.from(this.db) };
+        const calib = calibrate(l, e.from, to);
+        const exhales = detect(sliceLevels(l, e.from, to), calib.thresholdDb).length;
+        const ok = exhales >= CONFIG.warmupMinExhales && calib.marginDb >= CONFIG.calibMinMarginDb;
+        const d: CalibDecision = { ok, calib, exhales, from: e.from, to };
+        this.calibs.push(d);
+        if (ok) {
+          this.thresholdDb = calib.thresholdDb;
+          this.detector = new ExhaleDetector(calib.thresholdDb);
+        }
+        return d;
+      }
+      case 'pause':
+        this.paused = true;
+        this.scorer.pause(this.lastT);
+        return;
+      case 'resume':
+        this.paused = false;
+        this.detector?.reset();
+        this.scorer.resume();
+        return;
+      case 'stop':
+        this.scorer.stop(this.lastT);
+        return;
+    }
+  }
+}
+
+function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Array }, from: number, to: number) {
+  let a = 0, b = l.t.length;
+  while (a < b && l.t[a] < from) a++;
+  while (b > a && l.t[b - 1] >= to) b--;
+  return { hopSec: l.hopSec, t: l.t.subarray(a, b), db: l.db.subarray(a, b) };
+}
+
+/** Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок. */
+export function replay(j: { hop: number; hpHz: number; sections: number; events: CoreEvent[] }, samples: Float32Array, sampleRate: number): SessionCore {
+  const core = new SessionCore(j.hop, sampleRate);
+  const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections);
+  let e = 0;
+  const ev = j.events;
+  while (e < ev.length && ev[e].at < 0) core.apply(ev[e++]);
+  for (let k = 0; k < samples.length; k++) {
+    const rms = m.push(Math.round(samples[k] * 32768));
+    if (rms < 0) continue;
+    core.frame(m.index - 1, rms);
+    while (e < ev.length && ev[e].at === core.lastT) core.apply(ev[e++]);
+  }
+  while (e < ev.length) core.apply(ev[e++]);
+  return core;
+}
