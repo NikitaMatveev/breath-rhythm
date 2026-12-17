@@ -16,6 +16,7 @@ const LS = {
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
+  tol: 'br.toleranceSec',
   dizzySeen: 'br.dizzySeen',
 };
 
@@ -33,6 +34,10 @@ export interface Journal {
   sections: number;
   microphone: string;
   referenceVolume: number;
+  /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
+  toleranceSec: number;
+  /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
+  lagSec: number;
   events: CoreEvent[];
   thresholdDb: number | null;
   calibs: CalibDecision[];
@@ -50,6 +55,8 @@ let beeper: Beeper | null = null;
 let minutes = Number(localStorage.getItem(LS.minutes)) || CONFIG.sessionMinutes[0];
 let sharp: SharpKey = (localStorage.getItem(LS.sharp) as SharpKey) || 'low';
 let debug = localStorage.getItem(LS.debug) === '1';
+const savedTol = Number(localStorage.getItem(LS.tol));
+let tolerance: number = (CONFIG.toleranceOptions as readonly number[]).includes(savedTol) ? savedTol : CONFIG.toleranceSec;
 let live: LiveSession | null = null;
 let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
 
@@ -64,6 +71,7 @@ let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
   w.hidden = !mobile && chrome;
 }
 $('micDist').textContent = CONFIG.micDistanceCm;
+$('lagVal').textContent = fmtNum(CONFIG.lagSec);
 
 // ---------- настройки на старте ----------
 function seg(el: HTMLElement, items: { key: string; label: string }[], cur: string, onPick: (k: string) => void) {
@@ -93,6 +101,15 @@ seg(
   (k) => {
     sharp = k as SharpKey;
     localStorage.setItem(LS.sharp, k);
+  },
+);
+seg(
+  $('tolSeg'),
+  CONFIG.toleranceOptions.map((v) => ({ key: String(v), label: `±${fmtNum(v)} с` })),
+  String(tolerance),
+  (k) => {
+    tolerance = Number(k);
+    localStorage.setItem(LS.tol, k);
   },
 );
 const debugToggle = $<HTMLInputElement>('debugToggle');
@@ -181,8 +198,7 @@ function show(id: 'scrStart' | 'scrRun' | 'scrSummary') {
   window.scrollTo(0, 0);
 }
 
-function say(text: string) {
-  $('runMsg').textContent = text;
+function speak(text: string) {
   try {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
@@ -192,6 +208,11 @@ function say(text: string) {
   } catch {
     /* голоса нет — остаётся текст */
   }
+}
+
+function say(text: string) {
+  $('runMsg').textContent = text;
+  speak(text);
   setTimeout(() => {
     if ($('runMsg').textContent === text) $('runMsg').textContent = '';
   }, 6000);
@@ -239,11 +260,16 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    this.core = new SessionCore(hop, a.ctx.sampleRate);
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { toleranceSec: tolerance, lagSec: CONFIG.lagSec });
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
-    this.core.scorer.onNotHeard = () => say('Не слышу дыхание');
+    // уведомление висит, пока снова не услышан выдох; голос — при появлении и через каждые N нерасслышанных
+    this.core.scorer.onNotHeard = () => {
+      $('notHeard').hidden = false;
+      speak('Не слышу дыхание');
+    };
+    this.core.scorer.onHeardAgain = () => ($('notHeard').hidden = true);
     a.onLevel = (i, rms) => this.onLevel(i, rms);
     this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record: debug });
 
@@ -354,6 +380,7 @@ class LiveSession {
     this.state = 'paused';
     $('pauseReason').textContent = reason[0].toUpperCase() + reason.slice(1) + '.';
     $('pauseBox').hidden = false;
+    $('notHeard').hidden = true;
     $('runMsg').textContent = '';
   }
 
@@ -399,6 +426,7 @@ class LiveSession {
     this.state = 'done';
     this.p.stop();
     this.a.onLevel = () => {};
+    $('notHeard').hidden = true;
     const chunks = await this.a.stop();
     this.wakeLock?.release().catch(() => {});
     live = null;
@@ -431,6 +459,8 @@ class LiveSession {
       sections: CONFIG.hpSections,
       microphone: this.a.track?.label ?? '',
       referenceVolume: Number(refVol.value),
+      toleranceSec: this.core.scorer.toleranceSec,
+      lagSec: this.core.scorer.lagSec,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -462,6 +492,7 @@ $('btnStart').addEventListener('click', async () => {
   $('dizzy').hidden = true;
   live = new LiveSession(audio, player, beeper);
   $('pauseBox').hidden = true;
+  $('notHeard').hidden = true;
   $('runMsg').textContent = '';
   show('scrRun');
   await live.start();
@@ -507,7 +538,7 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   const changes = core.scorer.cycles
     .filter((c) => c.tempoChange)
     .map((c) => ({ t: c.start, kind: c.tempoChange! }));
-  renderChart($('chart'), results, changes, from, to);
+  renderChart($('chart'), results, changes, from, to, core.scorer.toleranceSec);
   const rm = $('replayMatch');
   rm.hidden = !replay;
   if (replay) {

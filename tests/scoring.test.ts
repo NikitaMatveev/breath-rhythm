@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../src/config';
 import { Scorer, summarize, type ScoreCycle } from '../src/scoring';
 
 // Циклы по 10 с, выдох эталона на 4-й секунде каждого: 4, 14, 24, 34 …
@@ -6,7 +7,7 @@ const cycles = (n: number, scored = true): ScoreCycle[] =>
   Array.from({ length: n }, (_, i) => ({ id: i, start: i * 10, exhaleStart: i * 10 + 4, lengthSec: 10, tempoChange: null, scored }));
 
 function make(n = 5) {
-  const s = new Scorer({ windowSec: 4, toleranceSec: 1, finalizeDelaySec: 0.6, promptAfter: 3 });
+  const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0, finalizeDelaySec: 0.6, promptAfter: 3 });
   cycles(n).forEach((c) => s.addCycle(c));
   return s;
 }
@@ -36,14 +37,14 @@ describe('таблица «Что считается сбоем»', () => {
 
   it('Сбой: далеко — выдох вне всех окон засчитывается ближайшему циклу', () => {
     // Циклы 13 с: выдохи эталона 5.2, 18.2 … окна [1.2, 9.2], [14.2, 22.2], между ними промежуток
-    const s = new Scorer({ windowSec: 4, toleranceSec: 1 });
+    const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0 });
     [0, 1, 2].forEach((i) => s.addCycle({ id: i, start: i * 13, exhaleStart: i * 13 + 5.2, lengthSec: 13, tempoChange: null, scored: true }));
     expect(ex(s, 10)).toMatchObject({ cycleId: 0, outcome: 'late', far: true }); // ближе к 5.2
     expect(ex(s, 13.5)).toMatchObject({ cycleId: 1, outcome: 'early', far: true }); // ближе к 18.2
   });
 
   it('Далеко: если у ближайшего цикла уже есть результат, выдох не учитывается', () => {
-    const s = new Scorer({ windowSec: 4, toleranceSec: 1 });
+    const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0 });
     [0, 1].forEach((i) => s.addCycle({ id: i, start: i * 13, exhaleStart: i * 13 + 5.2, lengthSec: 13, tempoChange: null, scored: true }));
     ex(s, 5.0);
     expect(ex(s, 10)).toBeNull();
@@ -64,7 +65,7 @@ describe('таблица «Что считается сбоем»', () => {
   });
 
   it('Выдох вне окна — всегда сбой, а не «не расслышан»', () => {
-    const s = new Scorer({ windowSec: 4, toleranceSec: 1, finalizeDelaySec: 0.6 });
+    const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0, finalizeDelaySec: 0.6 });
     [0, 1, 2].forEach((i) => s.addCycle({ id: i, start: i * 13, exhaleStart: i * 13 + 5.2, lengthSec: 13, tempoChange: null, scored: true }));
     ex(s, 10.5); // 5.3 с после эталона цикла 0
     s.advance(100);
@@ -114,5 +115,39 @@ describe('summarize', () => {
     const s = summarize([r('ok'), r('ok'), r('missed'), r('ok'), r('late'), r('ok'), r('early', true)]);
     expect(s).toMatchObject({ total: 7, heard: 6, fails: 2, notHeard: 1, longestStreak: 3, far: 1, unreliable: false });
     expect(summarize([r('missed'), r('ok'), r('ok'), r('ok')]).unreliable).toBe(true);
+  });
+});
+
+describe('чувствительность и подсказка по умолчанию', () => {
+  const mk = () => {
+    const s = new Scorer({ windowSec: 4, toleranceSec: 0.5, lagSec: 0.3, finalizeDelaySec: 0.6 });
+    cycles(8).forEach((c) => s.addCycle(c));
+    return s;
+  };
+
+  it('отклонение считается от эталона + задержка; допуск ±0,5 с', () => {
+    const s = mk();
+    expect(ex(s, 4.3)).toMatchObject({ outcome: 'ok' }); // ровно ожидаемый момент
+    expect(ex(s, 14.75)).toMatchObject({ outcome: 'ok' }); // +0,45
+    const late = ex(s, 24.9)!; // +0,6 от ожидаемого
+    expect(late.outcome).toBe('late');
+    expect(late.deviation).toBeCloseTo(0.6);
+    expect(ex(s, 33.7)).toMatchObject({ outcome: 'early' }); // −0,6
+  });
+
+  it('«Не слышу дыхание» — после 2 нерасслышанных подряд, снимается, когда выдох снова услышан', () => {
+    expect(CONFIG.notHeardPromptAfter).toBe(2);
+    const s = mk();
+    let prompts = 0, heard = 0;
+    s.onNotHeard = () => prompts++;
+    s.onHeardAgain = () => heard++;
+    s.advance(20); // циклы 0 и 1 не расслышаны
+    expect(prompts).toBe(1);
+    s.advance(40); // ещё два — голос повторяется
+    expect(prompts).toBe(2);
+    ex(s, 44.3);
+    expect(heard).toBe(1);
+    s.advance(60);
+    expect(prompts).toBe(2); // после выдоха счёт заново: один нерасслышанный цикл 5
   });
 });

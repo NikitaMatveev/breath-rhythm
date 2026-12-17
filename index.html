@@ -41,6 +41,8 @@
       <label><input type="checkbox" id="debugToggle" /> Режим отладки</label>
       <div id="debugBlock" hidden>
         <div class="row">Резкость смены темпа <span class="seg" id="sharpSeg"></span></div>
+        <div class="row">Допуск «в ритме» <span class="seg" id="tolSeg"></span></div>
+        <p class="hint">Допуск отсчитывается от ожидаемого момента: начало выдоха эталона + <span id="lagVal"></span> с (средняя задержка реакции и распознавания).</p>
         <p class="hint">В режиме отладки сессия записывает звук микрофона; после сессии можно скачать запись и журнал.</p>
         <h3>Режим повтора</h3>
         <p class="hint">Выберите WAV и JSON одной сессии: запись пройдёт через распознавание и оценку без живого дыхания.</p>
@@ -56,6 +58,7 @@
     <p id="runPhase" class="muted"></p>
     <p id="runRemain" class="remain mono"></p>
     <p id="runMsg" class="runMsg"></p>
+    <p id="notHeard" class="callout notHeard" role="alert" hidden><strong>Не слышу дыхание.</strong> Выдыхайте ртом, пульт с микрофоном — у подбородка.</p>
     <button id="btnStop">Стоп</button>
     <div id="pauseBox" class="callout" hidden>
       <p><strong>Пауза.</strong> <span id="pauseReason"></span></p>

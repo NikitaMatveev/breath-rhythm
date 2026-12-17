@@ -10,9 +10,10 @@ export function renderChart(
   changes: { t: number; kind: 'faster' | 'slower' }[],
   from: number,
   to: number,
+  tol: number = CONFIG.toleranceSec,
 ) {
   const W = 900, H = 340, L = 64, R = 16, T = 28, B = 66;
-  const lim = CONFIG.windowSec, tol = CONFIG.toleranceSec;
+  const lim = CONFIG.windowSec;
   const x = (t: number) => L + ((t - from) / Math.max(1, to - from)) * (W - L - R);
   const y = (d: number) => T + ((lim - d) / (2 * lim)) * (H - T - B);
   const parts: string[] = [];
@@ -71,7 +72,7 @@ export function renderChart(
     <path class="fail" d="M${L + 96} ${ly - 9}L${L + 108} ${ly - 9}L${L + 102} ${ly + 2}Z"/><text x="${L + 114}" y="${ly}">сбой</text>
     <path class="fail" d="M${L + 166} ${ly - 1}L${L + 180} ${ly - 1}L${L + 173} ${ly - 12}Z"/><rect class="fail" x="${L + 166}" y="${ly - 1}" width="14" height="3"/><text x="${L + 186}" y="${ly}">далеко (за пределом)</text>
     <path class="miss" d="M${L + 336} ${ly - 9}L${L + 346} ${ly + 1}M${L + 336} ${ly + 1}L${L + 346} ${ly - 9}"/><text x="${L + 352}" y="${ly}">не расслышан</text>
-    <rect class="band" x="${L + 460}" y="${ly - 10}" width="18" height="12"/><text x="${L + 484}" y="${ly}">допуск ±${tol} с</text>
+    <rect class="band" x="${L + 460}" y="${ly - 10}" width="18" height="12"/><text x="${L + 484}" y="${ly}">допуск ±${String(tol).replace('.', ',')} с</text>
   </g>`);
 
   el.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" role="img" aria-label="График отклонений по циклам">${parts.join('')}</svg>`;

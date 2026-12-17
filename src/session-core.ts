@@ -2,7 +2,7 @@ import { CONFIG } from './config';
 import { calibrate, detect, type Calibration } from './analysis';
 import { ExhaleDetector, toDb } from './detector';
 import { LevelMeter, hopCenter } from './dsp';
-import { Scorer, type ScoreCycle } from './scoring';
+import { Scorer, type ScoreCycle, type ScorerOptions } from './scoring';
 
 /** События, которые влияют на оценку и не выводятся из звука. В журнале, с меткой at — время последнего обработанного шага уровня. */
 export type CoreEvent =
@@ -30,12 +30,14 @@ export class SessionCore {
   lastT = -1;
   detector: ExhaleDetector | null = null;
   thresholdDb: number | null = null;
-  readonly scorer = new Scorer();
+  readonly scorer: Scorer;
   detections: { start: number; confirmed: number }[] = [];
   calibs: CalibDecision[] = [];
   paused = false;
 
-  constructor(readonly hop: number, readonly sampleRate: number) {}
+  constructor(readonly hop: number, readonly sampleRate: number, scoring: ScorerOptions = {}) {
+    this.scorer = new Scorer(scoring);
+  }
 
   frame(i: number, rms: number) {
     const t = hopCenter(i, this.hop, this.sampleRate);
@@ -95,9 +97,16 @@ function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Array }, f
   return { hopSec: l.hopSec, t: l.t.subarray(a, b), db: l.db.subarray(a, b) };
 }
 
-/** Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок. */
-export function replay(j: { hop: number; hpHz: number; sections: number; events: CoreEvent[] }, samples: Float32Array, sampleRate: number): SessionCore {
-  const core = new SessionCore(j.hop, sampleRate);
+/**
+ * Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок.
+ * Допуск и задержка — из журнала; в старых журналах их нет: тогда ±1 с и без задержки, как было.
+ */
+export function replay(
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number },
+  samples: Float32Array,
+  sampleRate: number,
+): SessionCore {
+  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0 });
   const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections);
   let e = 0;
   const ev = j.events;

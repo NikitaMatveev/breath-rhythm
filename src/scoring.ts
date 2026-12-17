@@ -19,7 +19,7 @@ export interface ScoreCycle {
 export interface CycleResult {
   cycleId: number;
   outcome: Outcome;
-  /** Отклонение начала выдоха человека от эталона, с: + позже, − раньше */
+  /** Отклонение начала выдоха человека от ожидаемого момента (эталон + lagSec), с: + позже, − раньше */
   deviation: number | null;
   /** Выдох был вне всех окон («далеко») */
   far: boolean;
@@ -31,6 +31,8 @@ export interface CycleResult {
 export interface ScorerOptions {
   windowSec?: number;
   toleranceSec?: number;
+  /** Постоянная задержка распознанного выдоха, с: ожидаемый момент = начало выдоха эталона + lagSec */
+  lagSec?: number;
   /** Сколько ждать подтверждения выдоха после границы, прежде чем решить «не расслышан» */
   finalizeDelaySec?: number;
   promptAfter?: number;
@@ -39,6 +41,7 @@ export interface ScorerOptions {
 export class Scorer {
   readonly windowSec: number;
   readonly toleranceSec: number;
+  readonly lagSec: number;
   readonly finalizeDelaySec: number;
   readonly promptAfter: number;
   /** Отсортированы по началу выдоха */
@@ -49,12 +52,16 @@ export class Scorer {
 
   /** Новый результат (для сигнала сбоя) */
   onResult: (r: CycleResult) => void = () => {};
-  /** N нерасслышанных оцениваемых циклов подряд */
+  /** N нерасслышанных оцениваемых циклов подряд (и снова через каждые N, пока дыхание не слышно) */
   onNotHeard: () => void = () => {};
+  /** Снова услышан выдох после подсказки «Не слышу дыхание» */
+  onHeardAgain: () => void = () => {};
+  private prompted = false;
 
   constructor(o: ScorerOptions = {}) {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
     this.toleranceSec = o.toleranceSec ?? CONFIG.toleranceSec;
+    this.lagSec = o.lagSec ?? CONFIG.lagSec;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
   }
@@ -70,7 +77,7 @@ export class Scorer {
     let best: ScoreCycle | null = null;
     let bestD = Infinity;
     for (const c of this.cycles) {
-      const d = Math.abs(start - c.exhaleStart);
+      const d = Math.abs(start - this.target(c));
       if (d < bestD) {
         bestD = d;
         best = c;
@@ -80,7 +87,7 @@ export class Scorer {
     // В окне или «далеко» — результат получает ближайший цикл, если у него ещё нет результата.
     // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
     if (this.results.has(best.id)) return null;
-    const dev = start - best.exhaleStart;
+    const dev = start - this.target(best);
     const outcome: Outcome = Math.abs(dev) <= this.toleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
     return this.decide({
       cycleId: best.id,
@@ -103,10 +110,15 @@ export class Scorer {
     }
   }
 
+  /** Ожидаемый момент начала выдоха человека. */
+  private target(c: ScoreCycle) {
+    return c.exhaleStart + this.lagSec;
+  }
+
   /** После этой точки любой выдох ближе к следующему циклу, чем к этому. */
   private boundary(i: number) {
-    const c = this.cycles[i], next = this.cycles[i + 1];
-    return next ? Math.max(c.exhaleStart + this.windowSec, (c.exhaleStart + next.exhaleStart) / 2) : c.exhaleStart + this.windowSec;
+    const c = this.target(this.cycles[i]), next = this.cycles[i + 1];
+    return next ? Math.max(c + this.windowSec, (c + this.target(next)) / 2) : c + this.windowSec;
   }
 
   private decide(r: CycleResult): CycleResult {
@@ -115,9 +127,16 @@ export class Scorer {
       if (r.outcome === 'missed') {
         if (++this.missedRun >= this.promptAfter) {
           this.missedRun = 0;
+          this.prompted = true;
           this.onNotHeard();
         }
-      } else this.missedRun = 0;
+      } else {
+        this.missedRun = 0;
+        if (this.prompted) {
+          this.prompted = false;
+          this.onHeardAgain();
+        }
+      }
     }
     this.onResult(r);
     return r;
@@ -127,6 +146,7 @@ export class Scorer {
   pause(t: number) {
     this.paused = true;
     this.missedRun = 0;
+    this.prompted = false;
     this.dropUndecided(t);
   }
 
