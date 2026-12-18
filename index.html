@@ -16,6 +16,7 @@
     </header>
     <p id="browserWarn" class="warn" hidden></p>
     <p id="startError" class="callout error" hidden></p>
+    <p id="abortDl" class="row" hidden><button id="btnAbortWav">Скачать запись (WAV)</button> <button id="btnAbortJournal">Скачать журнал (JSON)</button></p>
 
     <section>
       <p class="callout"><strong>Нужны проводные наушники с микрофоном</strong> (например, Apple EarPods). Bluetooth-наушники не подходят.</p>
@@ -33,10 +34,6 @@
       <div class="row">Длительность <span class="seg" id="durSeg"></span> <span class="muted">+ 1 мин разогрева</span></div>
       <div class="row"><label>Громкость эталона <input type="range" id="refVol" min="0" max="1" step="0.01" /> <span id="refVolVal" class="mono"></span></label>
         <button id="btnTry">▶ Послушать</button></div>
-      <div class="row"><label>Голос подсказок <select id="voiceSel"></select></label>
-        <button id="btnVoice">▶ Послушать</button></div>
-      <div class="row"><label>Громкость голоса <input type="range" id="voiceVol" min="0.25" max="3" step="0.05" /> <span id="voiceVolVal" class="mono"></span></label>
-        <span class="muted">относительно эталона</span></div>
       <p id="dizzy" class="callout" hidden><strong>Перед первой сессией:</strong> если закружилась голова, остановитесь и дышите как обычно.</p>
       <p><button id="btnStart" class="primary big">Начать</button></p>
     </section>
@@ -62,7 +59,7 @@
     <p id="runPhase" class="muted"></p>
     <p id="runRemain" class="remain mono"></p>
     <p id="runMsg" class="runMsg"></p>
-    <p id="notHeard" class="callout notHeard" role="alert" hidden><strong>Не слышу дыхание.</strong> Выдыхайте ртом, пульт с микрофоном — у подбородка.</p>
+    <p id="notice" class="callout notice" role="alert" hidden><span id="noticeText"></span></p>
     <button id="btnStop">Стоп</button>
     <div id="pauseBox" class="callout" hidden>
       <p><strong>Пауза.</strong> <span id="pauseReason"></span></p>

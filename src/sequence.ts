@@ -40,6 +40,8 @@ export interface PlanOptions {
   stepMax?: number;
   /** Выдох, с: начало выдоха = конец цикла − выдох */
   exhaleSec?: number;
+  /** Доля времени основной части на длинных паузах (цикл длиннее середины диапазона) */
+  longShare?: number;
   /** Длина цикла разогрева может быть продлена: сколько дополнительных циклов разогрева */
   extraWarmupCycles?: number;
 }
@@ -70,11 +72,18 @@ export function planSession(seed: number, o: PlanOptions): PlannedCycle[] {
 
   const mainStart = t;
   let len = Math.min(max, Math.max(min, warmLen));
+  // Баланс длинных и коротких пауз по времени. Цикл с длинной паузой и длится дольше, поэтому при равных шансах
+  // длинные паузы занимают ~58% времени. Планировщик следит за долей и подталкивает к нужной.
+  const target = o.longShare ?? CONFIG.longPauseShare;
+  const mid = (min + max) / 2;
+  let longT = 0, shortT = 0;
+  const share = () => (longT + shortT > 0 ? longT / (longT + shortT) : target);
   const changeTempo = (): PlannedCycle['tempoChange'] => {
     // шаг не больше, чем позволяет диапазон хотя бы в одну сторону
     const room = Math.max(max - len, len - min);
     const step = Math.min(between(sMin, sMax), room);
-    let dir = r() < 0.5 ? -1 : 1;
+    const pDown = share() >= target ? 1 - BALANCE_PUSH : BALANCE_PUSH;
+    let dir = r() < pDown ? -1 : 1;
     if (len + dir * step > max + 1e-9 || len + dir * step < min - 1e-9) dir = -dir;
     const next = Math.round((len + dir * step) * 100) / 100;
     const c = next < len ? 'faster' : 'slower';
@@ -82,15 +91,27 @@ export function planSession(seed: number, o: PlanOptions): PlannedCycle[] {
     return c;
   };
   // Первая смена — сразу на старте основной части: ровный темп только на разогреве.
+  // Перебор длинных: длинная пауза держится меньше всего, короткая — дольше всего. Иначе — случайно.
+  const hold = () => {
+    const over = share() >= target;
+    if (len > mid && over) return eMin;
+    if (len < mid && over) return eMax;
+    return intBetween(eMin, eMax);
+  };
   let change = changeTempo();
-  let left = intBetween(eMin, eMax);
+  let left = hold();
   while (t - mainStart < o.mainSec) {
+    if (len > mid) longT += len;
+    else if (len < mid) shortT += len;
     push('main', len, change);
     change = null;
     if (--left === 0) {
-      left = intBetween(eMin, eMax);
       change = changeTempo();
+      left = hold();
     }
   }
   return out;
 }
+
+/** Вероятность шага «в нужную сторону» — меньше 1, чтобы направление оставалось непредсказуемым. */
+const BALANCE_PUSH = 0.25;

@@ -17,8 +17,6 @@ const LS = {
   debug: 'br.debug',
   sharp: 'br.sharpness',
   tol: 'br.toleranceSec',
-  voice: 'br.voice',
-  voiceVol: 'br.voiceVolume',
   dizzySeen: 'br.dizzySeen',
 };
 
@@ -47,6 +45,8 @@ export interface Journal {
   cycles: ScoreCycle[];
   results: CycleResult[];
   stoppedEarly: boolean;
+  /** Сессия остановлена приложением: причина (подсказка не помогла) */
+  stoppedReason?: string;
   config: typeof CONFIG;
 }
 
@@ -134,38 +134,6 @@ const syncVol = () => {
 refVol.addEventListener('input', syncVol);
 syncVol();
 
-// ---------- голос подсказок ----------
-const voiceSel = $<HTMLSelectElement>('voiceSel');
-const voiceVol = $<HTMLInputElement>('voiceVol');
-voiceVol.value = localStorage.getItem(LS.voiceVol) ?? '1';
-/** Громкость голоса 0..1: вслед за эталоном, чтобы подсказка не пугала громкостью */
-function voiceVolume() {
-  return Math.min(1, Number(refVol.value) * CONFIG.voiceToReference * Number(voiceVol.value));
-}
-const syncVoiceVol = () => {
-  $('voiceVolVal').textContent = `×${fmtNum(Number(voiceVol.value))}`;
-  localStorage.setItem(LS.voiceVol, voiceVol.value);
-};
-voiceVol.addEventListener('input', syncVoiceVol);
-syncVoiceVol();
-function fillVoices() {
-  const saved = localStorage.getItem(LS.voice);
-  const ru = (window.speechSynthesis?.getVoices() ?? []).filter((v) => v.lang.toLowerCase().startsWith('ru'));
-  voiceSel.innerHTML = '';
-  voiceSel.add(new Option('Голос по умолчанию', 'default'));
-  // сначала голоса этого компьютера: сетевые могут запаздывать
-  for (const v of [...ru].sort((a, b) => Number(b.localService) - Number(a.localService))) {
-    voiceSel.add(new Option(`${v.name}${v.localService ? '' : ' (через интернет)'}`, v.voiceURI));
-  }
-  voiceSel.add(new Option('Без голоса — только текст на экране', 'none'));
-  const keys = [...voiceSel.options].map((o) => o.value);
-  const firstLocal = ru.find((v) => v.localService)?.voiceURI;
-  voiceSel.value = saved && keys.includes(saved) ? saved : firstLocal ?? 'default';
-}
-fillVoices();
-window.speechSynthesis?.addEventListener('voiceschanged', fillVoices);
-voiceSel.addEventListener('change', () => localStorage.setItem(LS.voice, voiceSel.value));
-$('btnVoice').addEventListener('click', () => speak('Не слышу дыхание'));
 
 // ---------- микрофон ----------
 $('btnPermit').addEventListener('click', async () => {
@@ -233,29 +201,10 @@ function show(id: 'scrStart' | 'scrRun' | 'scrSummary') {
   window.scrollTo(0, 0);
 }
 
-function speak(text: string) {
-  const key = voiceSel.value || 'default';
-  if (key === 'none') return;
-  try {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ru-RU';
-    u.rate = 0.95;
-    const v = speechSynthesis.getVoices().find((x) => x.voiceURI === key);
-    if (v) u.voice = v;
-    u.volume = voiceVolume();
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
-  } catch {
-    /* голоса нет — остаётся текст */
-  }
-}
-
-function say(text: string) {
-  $('runMsg').textContent = text;
-  speak(text);
-  setTimeout(() => {
-    if ($('runMsg').textContent === text) $('runMsg').textContent = '';
-  }, 6000);
+/** Подсказка на экране сессии: текст + серия сигналов (см. LiveSession.alert). */
+function showNotice(text: string | null) {
+  $('notice').hidden = text === null;
+  if (text !== null) $('noticeText').textContent = text;
 }
 
 // ---------- живая сессия ----------
@@ -279,6 +228,9 @@ class LiveSession {
   endRec: number | null = null;
   warmStartRec: number | null = null;
   wakeLock: WakeLockSentinel | null = null;
+  /** Подсказка с сигналами: 3 сигнала — ждём — 3 сигнала — ждём — если не исправилось, стоп (когда stopMessage задан) */
+  alert: { text: string; stopMessage: string | null; t0: number; series: number } | null = null;
+  heardCount = 0;
   frozenRemain = 0;
 
   constructor(
@@ -304,12 +256,11 @@ class LiveSession {
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
-    // уведомление висит, пока снова не услышан выдох; голос — при появлении и через каждые N нерасслышанных
-    this.core.scorer.onNotHeard = () => {
-      $('notHeard').hidden = false;
-      speak('Не слышу дыхание');
-    };
-    this.core.scorer.onHeardAgain = () => ($('notHeard').hidden = true);
+    this.core.scorer.onNotHeard = () =>
+      this.startAlert(
+        'Не слышу дыхание. Выдыхайте ртом, пульт с микрофоном — у подбородка.',
+        'Сессия остановлена: дыхание не было слышно. Проверьте, что выбран микрофон проводных наушников, пульт — у подбородка в 5–10 см от рта, и выдыхайте ртом.',
+      );
     a.onLevel = (i, rms) => this.onLevel(i, rms);
     this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record: debug });
 
@@ -342,7 +293,7 @@ class LiveSession {
         if (!this.extended) {
           this.extended = true;
           this.warmLeft = Math.round(CONFIG.warmupExtendSec / CONFIG.warmupCycleSec) - 1;
-          say('Поднесите микрофон наушников ближе ко рту');
+          this.startAlert('Плохо слышно выдохи. Поднесите микрофон наушников ближе ко рту и выдыхайте ртом.', null);
           this.meta = { phase: 'warmup', tempoChange: null, scored: false };
           return CONFIG.warmupCycleSec;
         }
@@ -354,6 +305,7 @@ class LiveSession {
         return null;
       }
       this.state = 'main';
+      this.clearAlert();
       this.p.lookaheadSec = CONFIG.scheduleLookaheadSec;
       const item = this.mainQueue.shift()!;
       this.meta = { phase: 'main', tempoChange: item.tempoChange, scored: true, item, firstMain: true };
@@ -391,7 +343,46 @@ class LiveSession {
 
   private onLevel(i: number, rms: number) {
     this.core.frame(i, rms);
+    // любой распознанный выдох — дыхание снова слышно
+    if (this.core.detections.length !== this.heardCount) {
+      this.heardCount = this.core.detections.length;
+      if (this.alert?.stopMessage) this.clearAlert();
+    }
+    this.tickAlert();
     if (this.state === 'main' && this.endRec !== null && this.core.lastT >= this.endRec + 0.7) this.finish(false);
+  }
+
+  private startAlert(text: string, stopMessage: string | null) {
+    if (this.alert || this.state === 'done' || this.state === 'paused') return;
+    this.alert = { text, stopMessage, t0: this.core.lastT, series: 1 };
+    showNotice(text);
+    this.beepSeries();
+  }
+
+  private clearAlert() {
+    this.alert = null;
+    showNotice(null);
+  }
+
+  private beepSeries() {
+    const now = this.a.ctx.currentTime + 0.02;
+    for (let k = 0; k < CONFIG.alertBeeps; k++) this.b.play(now + k * CONFIG.alertBeepGapSec);
+  }
+
+  /** Время по часам записи: серия, ожидание, вторая серия, ожидание, стоп. */
+  private tickAlert() {
+    const al = this.alert;
+    if (!al) return;
+    const period = (CONFIG.alertBeeps - 1) * CONFIG.alertBeepGapSec + CONFIG.beepSec + CONFIG.alertWaitSec;
+    const elapsed = this.core.lastT - al.t0;
+    if (al.series < CONFIG.alertSeries && elapsed >= al.series * period) {
+      al.series++;
+      this.beepSeries();
+    } else if (al.series >= CONFIG.alertSeries && elapsed >= al.series * period && al.stopMessage) {
+      const msg = al.stopMessage;
+      this.clearAlert();
+      this.finish(true, msg);
+    }
   }
 
   remaining(): number {
@@ -420,7 +411,7 @@ class LiveSession {
     this.state = 'paused';
     $('pauseReason').textContent = reason[0].toUpperCase() + reason.slice(1) + '.';
     $('pauseBox').hidden = false;
-    $('notHeard').hidden = true;
+    this.clearAlert();
     $('runMsg').textContent = '';
   }
 
@@ -466,7 +457,7 @@ class LiveSession {
     this.state = 'done';
     this.p.stop();
     this.a.onLevel = () => {};
-    $('notHeard').hidden = true;
+    this.clearAlert();
     const chunks = await this.a.stop();
     this.wakeLock?.release().catch(() => {});
     live = null;
@@ -481,7 +472,8 @@ class LiveSession {
     show('scrStart');
   }
 
-  async finish(early: boolean) {
+  /** reason — сессию остановило приложение: итог не показывается, на старте — причина и кнопка «Начать». */
+  async finish(early: boolean, reason?: string) {
     if (this.state === 'done') return;
     this.log({ at: this.core.lastT, type: 'stop' });
     const chunks = await this.teardown();
@@ -508,9 +500,17 @@ class LiveSession {
       cycles: sc.cycles,
       results: sc.cycles.map((c) => sc.results.get(c.id)!).filter(Boolean),
       stoppedEarly: early,
+      stoppedReason: reason,
       config: CONFIG,
     };
     lastDownload = { wav: debug && chunks.length ? encodeWavInt16(chunks, journal.sampleRate) : null, journal };
+    if (reason) {
+      $('startError').textContent = reason;
+      $('startError').hidden = false;
+      $('abortDl').hidden = !debug;
+      show('scrStart');
+      return;
+    }
     showSummary(this.core, journal, null);
   }
 }
@@ -532,7 +532,8 @@ $('btnStart').addEventListener('click', async () => {
   $('dizzy').hidden = true;
   live = new LiveSession(audio, player, beeper);
   $('pauseBox').hidden = true;
-  $('notHeard').hidden = true;
+  $('abortDl').hidden = true;
+  showNotice(null);
   $('runMsg').textContent = '';
   show('scrRun');
   await live.start();
@@ -591,6 +592,8 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
 }
 
 $('btnAgain').addEventListener('click', () => show('scrStart'));
+$('btnAbortWav').addEventListener('click', () => $('btnDlWav').click());
+$('btnAbortJournal').addEventListener('click', () => $('btnDlJournal').click());
 $('btnDlWav').addEventListener('click', () => lastDownload?.wav && download(lastDownload.wav, `session-${stamp(lastDownload.journal)}.wav`));
 $('btnDlJournal').addEventListener('click', () => {
   if (!lastDownload) return;

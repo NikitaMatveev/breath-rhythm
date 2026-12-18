@@ -92,7 +92,7 @@ main.app { max-width: 980px; }
 section.debug { background: transparent; border-style: dashed; }
 .runMsg { min-height: 1.5em; font-size: 18px; }
 #scrRun .callout { max-width: 460px; margin: 24px auto 0; text-align: left; }
-#scrRun .notHeard { color: var(--warn); font-size: 18px; text-align: center; }
+#scrRun .notice { color: var(--warn); font-size: 18px; text-align: center; }
 .bigstat { display: flex; align-items: baseline; gap: 14px; }
 .big { font-size: 56px; font-weight: 700; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0; }
