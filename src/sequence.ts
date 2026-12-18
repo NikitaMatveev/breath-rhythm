@@ -38,7 +38,8 @@ export interface PlanOptions {
   changeEveryMax?: number;
   stepMin?: number;
   stepMax?: number;
-  inhaleFraction?: number;
+  /** Выдох, с: начало выдоха = конец цикла − выдох */
+  exhaleSec?: number;
   /** Длина цикла разогрева может быть продлена: сколько дополнительных циклов разогрева */
   extraWarmupCycles?: number;
 }
@@ -52,7 +53,7 @@ export function planSession(seed: number, o: PlanOptions): PlannedCycle[] {
   const eMax = o.changeEveryMax ?? CONFIG.changeEveryMax;
   const sMin = o.stepMin ?? CONFIG.stepMinSec;
   const sMax = o.stepMax ?? CONFIG.stepMaxSec;
-  const inFr = o.inhaleFraction ?? CONFIG.inhaleFraction;
+  const exSec = o.exhaleSec ?? CONFIG.exhaleSec;
   const r = rng(seed);
   const between = (a: number, b: number) => a + r() * (b - a);
   const intBetween = (a: number, b: number) => a + Math.floor(r() * (b - a + 1));
@@ -60,7 +61,7 @@ export function planSession(seed: number, o: PlanOptions): PlannedCycle[] {
   const out: PlannedCycle[] = [];
   let t = 0;
   const push = (phase: PlannedCycle['phase'], len: number, change: PlannedCycle['tempoChange']) => {
-    out.push({ index: out.length, phase, start: t, lengthSec: len, exhaleStart: t + len * inFr, tempoChange: change });
+    out.push({ index: out.length, phase, start: t, lengthSec: len, exhaleStart: t + len - exSec, tempoChange: change });
     t += len;
   };
 

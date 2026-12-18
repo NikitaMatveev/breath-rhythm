@@ -25,7 +25,11 @@ describe('planSession', () => {
       for (let i = 0; i < p.length; i++) {
         const c = p[i];
         if (i) expect(c.start).toBeCloseTo(p[i - 1].start + p[i - 1].lengthSec, 9);
-        expect(c.exhaleStart).toBeCloseTo(c.start + c.lengthSec * CONFIG.inhaleFraction, 9);
+        expect(c.exhaleStart).toBeCloseTo(c.start + c.lengthSec - CONFIG.exhaleSec, 9);
+        // пауза между вдохом и выдохом
+        const pause = c.exhaleStart - c.start - CONFIG.inhaleSec;
+        expect(pause).toBeGreaterThanOrEqual(1 - 1e-9);
+        expect(pause).toBeLessThanOrEqual(5 + 1e-9);
       }
       for (let i = 0; i < main.length; i++) {
         const c = main[i];

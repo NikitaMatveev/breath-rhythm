@@ -127,11 +127,13 @@ export class BreathPlayer {
         return;
       }
       const start = this.nextStart;
-      const inDur = len * CONFIG.inhaleFraction;
-      const exhaleStart = start + inDur;
+      // вдох — пауза (len − вдох − выдох) — выдох; выдох кончается вместе с циклом
       const end = start + len;
+      const inDur = Math.min(CONFIG.inhaleSec, len / 2);
+      const exDur = Math.min(CONFIG.exhaleSec, len - inDur);
+      const exhaleStart = end - exDur;
       this.inGain.gain.setValueCurveAtTime(this.inhaleEnv, start, inDur);
-      this.exGain.gain.setValueCurveAtTime(this.exhaleEnv, exhaleStart, len - inDur);
+      this.exGain.gain.setValueCurveAtTime(this.exhaleEnv, exhaleStart, exDur);
       this.onCycle({ index: this.index++, start, exhaleStart, end });
       this.nextStart = end;
     }
