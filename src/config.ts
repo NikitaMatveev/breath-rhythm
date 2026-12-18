@@ -61,8 +61,8 @@ export const CONFIG = {
   /** Варианты длительности основной части для записи, мин */
   recordMinutes: [3, 5],
   /** Темп меняется через случайное число дыханий в этих пределах */
-  changeEveryMin: 2,
-  changeEveryMax: 6,
+  changeEveryMin: 1,
+  changeEveryMax: 3,
   /** Шаг смены паузы (= длины цикла), с — как у «низкой» резкости */
   stepMinSec: 1,
   stepMaxSec: 2,

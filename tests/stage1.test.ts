@@ -51,7 +51,7 @@ describe('planSession', () => {
         }
       }
       const total = main.reduce((s, c) => s + c.lengthSec, 0);
-      expect(total).toBeGreaterThanOrEqual(300);
+      expect(total).toBeGreaterThanOrEqual(300 - 1e-6); // сумма с плавающей точкой
     });
   }
 });
