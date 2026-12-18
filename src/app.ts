@@ -229,7 +229,12 @@ class LiveSession {
   warmStartRec: number | null = null;
   wakeLock: WakeLockSentinel | null = null;
   /** Подсказка с сигналами: 3 сигнала — ждём — 3 сигнала — ждём — если не исправилось, стоп (когда stopMessage задан) */
-  alert: { text: string; stopMessage: string | null; t0: number; series: number } | null = null;
+  alert: { text: string; stopMessage: string | null; t0: number; series: number; inNotice: boolean } | null = null;
+  /** Вступительные надписи: таймеры, слышно ли дыхание, следующая проверка (время записи) */
+  introTimers: number[] = [];
+  heardOk = false;
+  nextHeardCheck: number | null = null;
+  introDone = false;
   heardCount = 0;
   frozenRemain = 0;
 
@@ -272,6 +277,7 @@ class LiveSession {
     p.setVolume(Number(refVol.value));
     p.start(a.ctx.currentTime + 0.4);
     this.b.setVolume(CONFIG.beepVolume);
+    this.startIntro();
     try {
       this.wakeLock = await navigator.wakeLock?.request('screen');
     } catch {
@@ -293,6 +299,7 @@ class LiveSession {
         if (!this.extended) {
           this.extended = true;
           this.warmLeft = Math.round(CONFIG.warmupExtendSec / CONFIG.warmupCycleSec) - 1;
+          this.clearAlert();
           this.startAlert('Плохо слышно выдохи. Поднесите микрофон наушников ближе ко рту и выдыхайте ртом.', null);
           this.meta = { phase: 'warmup', tempoChange: null, scored: false };
           return CONFIG.warmupCycleSec;
@@ -306,6 +313,12 @@ class LiveSession {
       }
       this.state = 'main';
       this.clearAlert();
+      // тренировка началась: вступление досказано или обрывается на последней надписи
+      if (!this.introDone) {
+        this.stopIntro();
+        this.setText(CONFIG.intro.after[CONFIG.intro.after.length - 1]);
+        this.introDone = true;
+      }
       this.p.lookaheadSec = CONFIG.scheduleLookaheadSec;
       const item = this.mainQueue.shift()!;
       this.meta = { phase: 'main', tempoChange: item.tempoChange, scored: true, item, firstMain: true };
@@ -348,20 +361,66 @@ class LiveSession {
       this.heardCount = this.core.detections.length;
       if (this.alert?.stopMessage) this.clearAlert();
     }
+    this.tickHeard();
     this.tickAlert();
     if (this.state === 'main' && this.endRec !== null && this.core.lastT >= this.endRec + 0.7) this.finish(false);
   }
 
-  private startAlert(text: string, stopMessage: string | null) {
+  /** inNotice = false: текст уже стоит в надписях экрана, отдельная подсказка не нужна — только сигналы. */
+  private startAlert(text: string, stopMessage: string | null, inNotice = true) {
     if (this.alert || this.state === 'done' || this.state === 'paused') return;
-    this.alert = { text, stopMessage, t0: this.core.lastT, series: 1 };
-    showNotice(text);
+    this.alert = { text, stopMessage, t0: this.core.lastT, series: 1, inNotice };
+    if (inNotice) showNotice(text);
     this.beepSeries();
   }
 
   private clearAlert() {
     this.alert = null;
     showNotice(null);
+  }
+
+  // ---------- вступительные надписи и проверка «слышно ли» ----------
+  private setText(text: string) {
+    $('runText').textContent = text;
+  }
+
+  /** Тексты по очереди через introStepSec; then — после последнего. */
+  private queueTexts(texts: readonly string[], firstDelaySec: number, then?: () => void) {
+    texts.forEach((text, k) =>
+      this.introTimers.push(window.setTimeout(() => this.setText(text), (firstDelaySec + k * CONFIG.introStepSec) * 1000)),
+    );
+    if (then) this.introTimers.push(window.setTimeout(then, (firstDelaySec + (texts.length - 1) * CONFIG.introStepSec) * 1000));
+  }
+
+  private startIntro() {
+    this.queueTexts(CONFIG.intro.start, 0);
+  }
+
+  private stopIntro() {
+    this.introTimers.forEach((t) => clearTimeout(t));
+    this.introTimers = [];
+  }
+
+  /** На разогреве: после heardCheckCycles циклов и затем после каждого — слышно ли дыхание. */
+  private tickHeard() {
+    if (this.state !== 'warmup' || this.heardOk || this.warmStartRec === null) return;
+    const cyc = CONFIG.warmupCycleSec;
+    this.nextHeardCheck ??= this.warmStartRec + CONFIG.heardCheckCycles * cyc + CONFIG.minExhaleSec + 0.1;
+    const t = this.core.lastT;
+    if (t < this.nextHeardCheck) return;
+    this.nextHeardCheck += cyc;
+    const from = Math.max(this.warmStartRec + CONFIG.calibSkipSec, t - CONFIG.heardCheckCycles * cyc);
+    if (this.core.heardCheck(from, t).ok) {
+      this.heardOk = true;
+      this.clearAlert();
+      this.stopIntro();
+      this.setText(CONFIG.intro.heard);
+      this.queueTexts(CONFIG.intro.after, CONFIG.introStepSec, () => (this.introDone = true));
+    } else if (!this.alert) {
+      this.stopIntro();
+      this.setText(CONFIG.intro.notHeard);
+      this.startAlert(CONFIG.intro.notHeard, null, false);
+    }
   }
 
   private beepSeries() {
@@ -458,6 +517,7 @@ class LiveSession {
     this.p.stop();
     this.a.onLevel = () => {};
     this.clearAlert();
+    this.stopIntro();
     const chunks = await this.a.stop();
     this.wakeLock?.release().catch(() => {});
     live = null;
@@ -535,24 +595,11 @@ $('btnStart').addEventListener('click', async () => {
   $('abortDl').hidden = true;
   showNotice(null);
   $('runMsg').textContent = '';
+  $('runText').textContent = '';
   show('scrRun');
-  runIntro();
   await live.start();
   tick();
 });
-
-// Вместо циферблата — вступительные надписи: каждая сменяет предыдущую, последняя остаётся до конца.
-let introGen = 0;
-function runIntro() {
-  const gen = ++introGen;
-  let at = 0;
-  for (const { text, afterSec } of CONFIG.introTexts) {
-    at += afterSec;
-    setTimeout(() => {
-      if (gen === introGen && live) $('runText').textContent = text;
-    }, at * 1000);
-  }
-}
 
 $('btnStop').addEventListener('click', () => live?.stopPressed());
 $('btnResume').addEventListener('click', () => live?.resume());

@@ -95,4 +95,12 @@ describe('режим повтора даёт тот же итог', () => {
     expect(s.late).toBe(3);
     expect(late.beeps).toHaveLength(3);
   });
+
+  it('проверка «слышно ли» на разогреве: дыхание — да, тишина — нет', () => {
+    const at = 0.4 + 2 * CONFIG.warmupCycleSec + 0.6;
+    const yes = simulate(77, {}).core.heardCheck(0.4 + CONFIG.calibSkipSec, at);
+    expect(yes.ok).toBe(true);
+    const no = simulate(77, { silentFrom: 0 }).core.heardCheck(0.4 + CONFIG.calibSkipSec, at);
+    expect(no.ok).toBe(false);
+  });
 });

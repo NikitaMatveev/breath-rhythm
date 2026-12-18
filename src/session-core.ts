@@ -55,6 +55,17 @@ export class SessionCore {
     this.scorer.advance(t);
   }
 
+  /**
+   * Быстрая проверка на разогреве «слышно ли дыхание»: калибровка по отрезку [from, to) и поиск выдохов.
+   * В оценку и журнал не идёт — только чтобы сразу сказать человеку, слышно его или нет.
+   */
+  heardCheck(from: number, to: number): { ok: boolean; exhales: number; marginDb: number } {
+    const l = { hopSec: this.hop / this.sampleRate, t: Float64Array.from(this.t), db: Float64Array.from(this.db) };
+    const calib = calibrate(l, from, to);
+    const exhales = detect(sliceLevels(l, from, to), calib.thresholdDb).length;
+    return { ok: exhales >= CONFIG.heardCheckMinExhales && calib.marginDb >= CONFIG.calibMinMarginDb, exhales, marginDb: calib.marginDb };
+  }
+
   apply(e: CoreEvent): CalibDecision | void {
     switch (e.type) {
       case 'cycle':
@@ -90,7 +101,7 @@ export class SessionCore {
   }
 }
 
-function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Array }, from: number, to: number) {
+export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Array }, from: number, to: number) {
   let a = 0, b = l.t.length;
   while (a < b && l.t[a] < from) a++;
   while (b > a && l.t[b - 1] >= to) b--;
