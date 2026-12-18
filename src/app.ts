@@ -235,6 +235,8 @@ class LiveSession {
   heardOk = false;
   nextHeardCheck: number | null = null;
   introDone = false;
+  /** Порог посчитан в конце разогрева; дальше разогрев может продлеваться, только чтобы досказать надписи */
+  calibOk = false;
   heardCount = 0;
   frozenRemain = 0;
 
@@ -292,7 +294,7 @@ class LiveSession {
       this.meta = { phase: 'warmup', tempoChange: null, scored: false };
       return CONFIG.warmupCycleSec;
     }
-    if (this.state === 'warmup') {
+    if (this.state === 'warmup' && !this.calibOk) {
       const from = Math.max((this.warmStartRec ?? 0) + CONFIG.calibSkipSec, this.core.lastT - CONFIG.warmupSec);
       const d = this.log({ at: this.core.lastT, type: 'calib', from }) as CalibDecision;
       if (!d.ok) {
@@ -311,14 +313,18 @@ class LiveSession {
         );
         return null;
       }
-      this.state = 'main';
+      this.calibOk = true;
       this.clearAlert();
-      // тренировка началась: вступление досказано или обрывается на последней надписи
+      // порог есть, а быстрая проверка ещё не сказала «слышно» — говорим сейчас
+      if (!this.heardOk) this.markHeard();
+    }
+    if (this.state === 'warmup') {
+      // Все надписи должны успеть показаться: пока вступление не досказано, разогрев продлевается на цикл.
       if (!this.introDone) {
-        this.stopIntro();
-        this.setText(CONFIG.intro.after[CONFIG.intro.after.length - 1]);
-        this.introDone = true;
+        this.meta = { phase: 'warmup', tempoChange: null, scored: false };
+        return CONFIG.warmupCycleSec;
       }
+      this.state = 'main';
       this.p.lookaheadSec = CONFIG.scheduleLookaheadSec;
       const item = this.mainQueue.shift()!;
       this.meta = { phase: 'main', tempoChange: item.tempoChange, scored: true, item, firstMain: true };
@@ -401,6 +407,13 @@ class LiveSession {
     this.introTimers = [];
   }
 
+  private markHeard() {
+    this.heardOk = true;
+    this.stopIntro();
+    this.setText(CONFIG.intro.heard);
+    this.queueTexts(CONFIG.intro.after, CONFIG.introStepSec, () => (this.introDone = true));
+  }
+
   /** На разогреве: после heardCheckCycles циклов и затем после каждого — слышно ли дыхание. */
   private tickHeard() {
     if (this.state !== 'warmup' || this.heardOk || this.warmStartRec === null) return;
@@ -411,11 +424,8 @@ class LiveSession {
     this.nextHeardCheck += cyc;
     const from = Math.max(this.warmStartRec + CONFIG.calibSkipSec, t - CONFIG.heardCheckCycles * cyc);
     if (this.core.heardCheck(from, t).ok) {
-      this.heardOk = true;
       this.clearAlert();
-      this.stopIntro();
-      this.setText(CONFIG.intro.heard);
-      this.queueTexts(CONFIG.intro.after, CONFIG.introStepSec, () => (this.introDone = true));
+      this.markHeard();
     } else if (!this.alert) {
       this.stopIntro();
       this.setText(CONFIG.intro.notHeard);
