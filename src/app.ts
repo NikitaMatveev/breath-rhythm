@@ -17,6 +17,8 @@ const LS = {
   debug: 'br.debug',
   sharp: 'br.sharpness',
   tol: 'br.toleranceSec',
+  voice: 'br.voice',
+  voiceVol: 'br.voiceVolume',
   dizzySeen: 'br.dizzySeen',
 };
 
@@ -132,6 +134,39 @@ const syncVol = () => {
 refVol.addEventListener('input', syncVol);
 syncVol();
 
+// ---------- голос подсказок ----------
+const voiceSel = $<HTMLSelectElement>('voiceSel');
+const voiceVol = $<HTMLInputElement>('voiceVol');
+voiceVol.value = localStorage.getItem(LS.voiceVol) ?? '1';
+/** Громкость голоса 0..1: вслед за эталоном, чтобы подсказка не пугала громкостью */
+function voiceVolume() {
+  return Math.min(1, Number(refVol.value) * CONFIG.voiceToReference * Number(voiceVol.value));
+}
+const syncVoiceVol = () => {
+  $('voiceVolVal').textContent = `×${fmtNum(Number(voiceVol.value))}`;
+  localStorage.setItem(LS.voiceVol, voiceVol.value);
+};
+voiceVol.addEventListener('input', syncVoiceVol);
+syncVoiceVol();
+function fillVoices() {
+  const saved = localStorage.getItem(LS.voice);
+  const ru = (window.speechSynthesis?.getVoices() ?? []).filter((v) => v.lang.toLowerCase().startsWith('ru'));
+  voiceSel.innerHTML = '';
+  voiceSel.add(new Option('Голос по умолчанию', 'default'));
+  // сначала голоса этого компьютера: сетевые могут запаздывать
+  for (const v of [...ru].sort((a, b) => Number(b.localService) - Number(a.localService))) {
+    voiceSel.add(new Option(`${v.name}${v.localService ? '' : ' (через интернет)'}`, v.voiceURI));
+  }
+  voiceSel.add(new Option('Без голоса — только текст на экране', 'none'));
+  const keys = [...voiceSel.options].map((o) => o.value);
+  const firstLocal = ru.find((v) => v.localService)?.voiceURI;
+  voiceSel.value = saved && keys.includes(saved) ? saved : firstLocal ?? 'default';
+}
+fillVoices();
+window.speechSynthesis?.addEventListener('voiceschanged', fillVoices);
+voiceSel.addEventListener('change', () => localStorage.setItem(LS.voice, voiceSel.value));
+$('btnVoice').addEventListener('click', () => speak('Не слышу дыхание'));
+
 // ---------- микрофон ----------
 $('btnPermit').addEventListener('click', async () => {
   $('permitError').hidden = true;
@@ -199,10 +234,15 @@ function show(id: 'scrStart' | 'scrRun' | 'scrSummary') {
 }
 
 function speak(text: string) {
+  const key = voiceSel.value || 'default';
+  if (key === 'none') return;
   try {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
     u.rate = 0.95;
+    const v = speechSynthesis.getVoices().find((x) => x.voiceURI === key);
+    if (v) u.voice = v;
+    u.volume = voiceVolume();
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   } catch {
