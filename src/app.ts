@@ -536,18 +536,30 @@ $('btnStart').addEventListener('click', async () => {
   showNotice(null);
   $('runMsg').textContent = '';
   show('scrRun');
+  runIntro();
   await live.start();
   tick();
 });
+
+// Вместо циферблата — вступительные надписи: каждая сменяет предыдущую, последняя остаётся до конца.
+let introGen = 0;
+function runIntro() {
+  const gen = ++introGen;
+  let at = 0;
+  for (const { text, afterSec } of CONFIG.introTexts) {
+    at += afterSec;
+    setTimeout(() => {
+      if (gen === introGen && live) $('runText').textContent = text;
+    }, at * 1000);
+  }
+}
 
 $('btnStop').addEventListener('click', () => live?.stopPressed());
 $('btnResume').addEventListener('click', () => live?.resume());
 
 function tick() {
   if (!live) return;
-  const r = live.remaining();
-  $('runRemain').textContent = fmtTime(r);
-  $('runPhase').textContent = live.state === 'warmup' ? 'Разогрев' : live.state === 'paused' ? 'Пауза' : '';
+  $('runPhase').textContent = live.state === 'paused' ? 'Пауза' : '';
   requestAnimationFrame(tick);
 }
 

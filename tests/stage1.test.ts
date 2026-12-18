@@ -11,10 +11,10 @@ describe('planSession', () => {
     expect(plan(42).map((c) => c.lengthSec)).not.toEqual(plan(43).map((c) => c.lengthSec));
   });
 
-  it('разогрев: 7 циклов по 9 с (пауза 2 с), ровный темп', () => {
+  it('разогрев: 8 циклов по 8 с (пауза 1 с), ровный темп', () => {
     const w = plan(1).filter((c) => c.phase === 'warmup');
-    expect(w).toHaveLength(7);
-    expect(new Set(w.map((c) => c.lengthSec))).toEqual(new Set([9]));
+    expect(w).toHaveLength(8);
+    expect(new Set(w.map((c) => c.lengthSec))).toEqual(new Set([8]));
   });
 
   for (let seed = 0; seed < 200; seed++) {
