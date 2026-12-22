@@ -1,7 +1,7 @@
 import { CONFIG } from './config';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
-import { looksLikeHeadset, micErrorText } from './devices';
+import { looksLikeHeadset, micErrorText, micProcessed } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
@@ -168,6 +168,8 @@ async function openMic(deviceId?: string) {
   const cur = track.getSettings().deviceId;
   for (const d of mics) sel.add(new Option(d.label || 'Микрофон без названия', d.deviceId, false, d.deviceId === cur));
   $('micWarn').hidden = looksLikeHeadset(track.label);
+  $('procWarn').hidden = !micProcessed(track.getSettings());
+  $('macHint').hidden = !/Macintosh/.test(navigator.userAgent);
   if (audio.canChooseOutput) {
     const outs = devs.filter((d) => d.kind === 'audiooutput');
     const os = $<HTMLSelectElement>('outSelect');
@@ -230,7 +232,7 @@ class LiveSession {
   warmStartRec: number | null = null;
   wakeLock: WakeLockSentinel | null = null;
   /** Подсказка с сигналами: 3 сигнала — ждём — 3 сигнала — ждём — если не исправилось, стоп (когда stopMessage задан) */
-  alert: { text: string; stopMessage: string | null; t0: number; series: number; inNotice: boolean } | null = null;
+  alert: { text: string; stopMessage: string | null; t0: number; series: number; inNotice: boolean; showGuide: boolean } | null = null;
   /** Вступительные надписи: таймеры, слышно ли дыхание, следующая проверка (время записи) */
   introTimers: number[] = [];
   heardOk = false;
@@ -265,11 +267,21 @@ class LiveSession {
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
-    this.core.scorer.onNotHeard = () =>
+    this.core.scorer.onNotHeard = () => {
+      if (this.core.isNoisy()) {
+        this.startAlert(
+          'Стало шумно: выдохи не отличить от фона. Уберите шум или перейдите в тихое место.',
+          'Сессия остановлена: стало шумно, и выдохи не отличить от фона. Начните заново в тихом месте или когда шум стихнет — порог подстроится на разогреве.',
+          true,
+          false,
+        );
+        return;
+      }
       this.startAlert(
         'Не слышу дыхание. Выдыхайте ртом, пульт с микрофоном — у подбородка.',
         'Сессия остановлена: дыхание не было слышно. Проверьте, что выбран микрофон проводных наушников, пульт — у подбородка в 5–10 см от рта, и выдыхайте ртом.',
       );
+    };
     a.onLevel = (i, rms) => this.onLevel(i, rms);
     this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record: debug });
 
@@ -378,9 +390,10 @@ class LiveSession {
   }
 
   /** inNotice = false: текст уже стоит в надписях экрана, отдельная подсказка не нужна — только сигналы. */
-  private startAlert(text: string, stopMessage: string | null, inNotice = true) {
+  /** showGuide = false: при шуме полоска не поможет — выдохнуть громче мало. */
+  private startAlert(text: string, stopMessage: string | null, inNotice = true, showGuide = true) {
     if (this.alert || this.state === 'done' || this.state === 'paused') return;
-    this.alert = { text, stopMessage, t0: this.core.lastT, series: 1, inNotice };
+    this.alert = { text, stopMessage, t0: this.core.lastT, series: 1, inNotice, showGuide };
     if (inNotice) showNotice(text);
     this.beepSeries();
   }
@@ -421,7 +434,7 @@ class LiveSession {
 
   /** Полоска нужна, пока проверяется звук или висит подсказка. */
   get guideVisible() {
-    return (this.state === 'warmup' && !this.heardOk) || this.alert !== null;
+    return (this.state === 'warmup' && !this.heardOk) || (this.alert?.showGuide ?? false);
   }
 
   /** Выдох дошёл до отметки — сразу говорим об этом, не дожидаясь проверки. */

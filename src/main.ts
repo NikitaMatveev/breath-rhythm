@@ -1,23 +1,26 @@
 import { CONFIG } from './config';
-import { AudioEngine, type LevelFrame } from './audio';
+import { calibrateValues, type Calibration } from './analysis';
 import { ExhaleDetector, stats, toDb, type Stats } from './detector';
 import { looksLikeHeadset } from './devices';
+import { hopCenter } from './dsp';
+import { SessionAudio } from './engine';
 import { BreathPlayer, Beeper, type CycleInfo } from './synth';
+import { encodeWavInt16 } from './wav';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const MIN_DB = -90, MAX_DB = 0;
+const MIN_DB = -100, MAX_DB = 0;
 const fmt = (db: number) => (Number.isFinite(db) ? `${db.toFixed(1)} дБ` : '—');
 
 // ---------- состояние ----------
 type Check = 'pending' | 'ok' | 'bad';
 type MeasureKind = 'silence' | 'inhale' | 'exhale';
 
-let engine: AudioEngine | null = null;
+let engine: SessionAudio | null = null;
 let breath: BreathPlayer | null = null;
 let beeper: Beeper | null = null;
 let track: MediaStreamTrack | null = null;
 
-const measures: Partial<Record<MeasureKind, Stats>> = {};
+const measures: Partial<Record<MeasureKind, Stats & { values: number[] }>> = {};
 let measuring: { kind: MeasureKind; until: number; values: number[]; el: HTMLElement } | null = null;
 
 let thresholdDb = -50;
@@ -64,14 +67,14 @@ $('leakCycles').textContent = String(CONFIG.leakTestCycles);
 $('btnPermit').addEventListener('click', async () => {
   $('permitError').hidden = true;
   try {
-    engine ??= await AudioEngine.create();
+    engine ??= await SessionAudio.create();
     await engine.ctx.resume();
     breath ??= new BreathPlayer(engine.ctx);
     beeper ??= new Beeper(engine.ctx);
     breath.onCycle = onRefCycle;
     breath.nextCycleLen = () => Number(($('cycleSlider') as HTMLInputElement).value);
-    engine.onLevel = onLevel;
     await openMic();
+    await startMeter(false);
     navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
     $('btnPermit').hidden = true;
     $('devices').hidden = false;
@@ -89,6 +92,14 @@ $('btnPermit').addEventListener('click', async () => {
     $('permitError').hidden = false;
   }
 });
+
+/** Уровень считает тот же worklet и с теми же настройками, что и на занятии. */
+async function startMeter(record: boolean) {
+  const e = engine!;
+  const hop = Math.round(CONFIG.meterHopSec * e.ctx.sampleRate);
+  const zero = await e.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record });
+  e.onLevel = (i, rms) => onLevel(zero + hopCenter(i, hop, e.ctx.sampleRate), toDb(rms));
+}
 
 async function openMic(deviceId?: string) {
   if (!engine) return;
@@ -154,12 +165,11 @@ function renderTrackSettings() {
 }
 
 // ---------- поток уровня ----------
-function onLevel(f: LevelFrame) {
-  const db = toDb(f.rms);
-  frames.push({ t: f.t, db });
-  while (frames.length && frames[0].t < f.t - WINDOW_SEC - 1) frames.shift();
+function onLevel(t: number, db: number) {
+  frames.push({ t, db });
+  while (frames.length && frames[0].t < t - WINDOW_SEC - 1) frames.shift();
 
-  const ev = detector.push(f.t, db);
+  const ev = detector.push(t, db);
   if (ev) {
     exhaleCount++;
     detMarks.push(ev.start);
@@ -167,10 +177,10 @@ function onLevel(f: LevelFrame) {
 
   if (measuring) {
     measuring.values.push(db);
-    if (f.t >= measuring.until) finishMeasure();
+    if (t >= measuring.until) finishMeasure();
   }
 
-  if (leak) leakStep(f.t, db);
+  if (leak) leakStep(t, db);
 }
 
 // ---------- шаг 2: замеры ----------
@@ -190,32 +200,38 @@ function finishMeasure() {
   measuring = null;
   el.classList.remove('running');
   const s = stats(values);
-  measures[kind] = s;
+  measures[kind] = { ...s, values };
   el.querySelector('.res')!.textContent =
     kind === 'silence' ? `фон: медиана ${fmt(s.median)}, 95% ${fmt(s.p95)}` : `громкость (90%): ${fmt(s.p90)}, макс ${fmt(s.max)}`;
   updateThresholdFromMeasures();
   evaluateCheck2();
 }
 
+/** Замеры вместе — как минута разогрева: тишина, вдохи и выдохи. Калибровка та же, что в сессии. */
+function calibFromMeasures(): Calibration | null {
+  const { silence, inhale, exhale } = measures;
+  if (!silence || !exhale) return null;
+  return calibrateValues([...silence.values, ...(inhale?.values ?? []), ...exhale.values]);
+}
+
 function updateThresholdFromMeasures() {
-  const n = measures.silence, x = measures.exhale;
-  if (!n || !x || thresholdManual) return;
-  setThreshold(n.p95 + CONFIG.thresholdFraction * (x.p90 - n.p95), 'по замерам');
+  const c = calibFromMeasures();
+  if (c && !thresholdManual) setThreshold(c.thresholdDb, 'по замерам');
 }
 
 function evaluateCheck2() {
-  const n = measures.silence, x = measures.exhale, i = measures.inhale;
+  const c = calibFromMeasures(), i = measures.inhale;
   const v = $('verdict2');
-  if (!n || !x || !i) {
+  if (!c || !i) {
     v.textContent = 'Нужны все три замера.';
     v.className = 'verdict muted';
     return;
   }
-  const margin = x.p90 - n.p95;
+  const margin = c.marginDb;
   const inhaleOk = i.p90 < thresholdDb;
-  const marginOk = margin >= CONFIG.minExhaleMarginDb;
+  const marginOk = margin >= CONFIG.calibMinMarginDb;
   const parts = [
-    `Выдох громче фона на ${margin.toFixed(1)} дБ (нужно ≥ ${CONFIG.minExhaleMarginDb}) — ${marginOk ? 'да' : 'нет'}.`,
+    `Выдох громче фона на ${margin.toFixed(1)} дБ (нужно ≥ ${CONFIG.calibMinMarginDb}) — ${marginOk ? 'да' : 'нет'}.`,
     `Вдох ${inhaleOk ? 'ниже' : 'ВЫШЕ'} порога (${fmt(i.p90)} при пороге ${fmt(thresholdDb)}).`,
   ];
   v.textContent = parts.join(' ');
@@ -453,6 +469,8 @@ function buildReport() {
     checks,
     thresholdDb,
     thresholdSource: thresholdManual ? 'manual' : 'measured',
+    levelFilter: { hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections },
+    calibration: calibFromMeasures(),
     measures: Object.fromEntries(
       Object.entries(measures).map(([k, v]) => [k, { median: round(v!.median), p90: round(v!.p90), p95: round(v!.p95), max: round(v!.max) }]),
     ),
@@ -469,16 +487,17 @@ $('btnCopy').addEventListener('click', async () => {
 $('btnReport').addEventListener('click', () => {
   download(new Blob([JSON.stringify(buildReport(), null, 2)], { type: 'application/json' }), `stage0-report-${stamp()}.json`);
 });
-$('btnRec').addEventListener('click', () => {
-  if (!engine) return;
+$('btnRec').addEventListener('click', async () => {
+  if (!engine || measuring || leak) return; // запись перезапускает отсчёт уровня
   if (!recording) {
-    engine.startRecording();
+    await startMeter(true);
     recording = true;
     $('btnRec').textContent = '■ Остановить и скачать';
     $('recState').textContent = 'идёт запись микрофона';
   } else {
-    engine.stopRecording().then(({ wav }) => download(wav, `stage0-mic-${stamp()}.wav`));
     recording = false;
+    download(encodeWavInt16(await engine.stop(), engine.ctx.sampleRate), `stage0-mic-${stamp()}.wav`);
+    await startMeter(false);
     $('btnRec').textContent = '● Записать WAV';
     $('recState').textContent = '';
   }

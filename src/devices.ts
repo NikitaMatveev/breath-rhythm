@@ -6,6 +6,14 @@ export function looksLikeHeadset(label: string) {
   return /external|внешн/i.test(label) || (HEADSET_RE.test(label) && !BUILTIN_RE.test(label));
 }
 
+/**
+ * Браузер обрабатывает звук микрофона? undefined — нет данных, не предупреждаем.
+ * echoCancellation по спецификации бывает и строкой ("all", "remote-only") — это тоже «включено».
+ */
+export function micProcessed(s: { noiseSuppression?: unknown; echoCancellation?: unknown; autoGainControl?: unknown }) {
+  return [s.noiseSuppression, s.echoCancellation, s.autoGainControl].some(Boolean);
+}
+
 export function micErrorText(e: unknown) {
   const err = e as DOMException;
   if (err.name === 'NotAllowedError')

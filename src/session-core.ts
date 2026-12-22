@@ -1,5 +1,5 @@
 import { CONFIG } from './config';
-import { calibrate, detect, type Calibration } from './analysis';
+import { calibrate, detect, percentile, type Calibration } from './analysis';
 import { ExhaleDetector, toDb } from './detector';
 import { LevelMeter, hopCenter } from './dsp';
 import { Scorer, type ScoreCycle, type ScorerOptions } from './scoring';
@@ -64,6 +64,16 @@ export class SessionCore {
     const calib = calibrate(l, from, to);
     const exhales = detect(sliceLevels(l, from, to), calib.thresholdDb).length;
     return { ok: exhales >= CONFIG.heardCheckMinExhales && calib.marginDb >= CONFIG.calibMinMarginDb, exhales, marginDb: calib.marginDb };
+  }
+
+  /**
+   * Фон громче порога: выдохи не отличить от шума. Дыхание так не выглядит — между выдохами уровень падает ниже порога.
+   * Только для текста подсказки, в оценку и журнал не идёт.
+   */
+  isNoisy(): boolean {
+    if (this.thresholdDb === null) return false;
+    const n = Math.round((CONFIG.noisyWindowSec * this.sampleRate) / this.hop);
+    return percentile(this.db.slice(-n), CONFIG.calibNoisePercentile) >= this.thresholdDb;
   }
 
   apply(e: CoreEvent): CalibDecision | void {

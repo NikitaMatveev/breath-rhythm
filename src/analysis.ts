@@ -25,7 +25,7 @@ export function levels(x: Float32Array, sampleRate: number, hopSec: number = CON
   return { hopSec: m.hop / sampleRate, t, db };
 }
 
-function percentile(values: ArrayLike<number>, p: number) {
+export function percentile(values: ArrayLike<number>, p: number) {
   const s = Array.from(values).sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.max(0, Math.floor(p * s.length)))] ?? -Infinity;
 }
@@ -41,6 +41,11 @@ export interface Calibration {
 export function calibrate(l: Levels, fromSec: number, toSec: number): Calibration {
   const vals: number[] = [];
   for (let i = 0; i < l.t.length; i++) if (l.t[i] >= fromSec && l.t[i] < toSec) vals.push(l.db[i]);
+  return calibrateValues(vals);
+}
+
+/** То же по готовым значениям уровня — для проверки оборудования. */
+export function calibrateValues(vals: ArrayLike<number>): Calibration {
   const noiseDb = percentile(vals, CONFIG.calibNoisePercentile);
   const exhaleDb = percentile(vals, CONFIG.calibExhalePercentile);
   return { noiseDb, exhaleDb, marginDb: exhaleDb - noiseDb, thresholdDb: noiseDb + CONFIG.thresholdFraction * (exhaleDb - noiseDb) };

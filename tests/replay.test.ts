@@ -6,7 +6,7 @@ import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
-function simulate(seed: number, opts: { lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
+function simulate(seed: number, opts: { noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
   const sr = 16000;
   const hop = Math.round(CONFIG.meterHopSec * sr);
   const plan = planSession(seed, { warmupSec: 60, mainSec: 120 });
@@ -24,6 +24,8 @@ function simulate(seed: number, opts: { lateAt?: number[]; pauseAt?: number; sil
     for (let i = Math.floor(on * sr); i < Math.min(x.length, (on + len) * sr); i++) x[i] += 0.01 * rnd();
   });
 
+  if (opts.noiseFrom !== undefined) for (let i = Math.floor(opts.noiseFrom * sr); i < x.length; i++) x[i] += 0.02 * rnd();
+
   const core = new SessionCore(hop, sr);
   const events: CoreEvent[] = [];
   const log = (e: CoreEvent) => {
@@ -31,6 +33,9 @@ function simulate(seed: number, opts: { lateAt?: number[]; pauseAt?: number; sil
     return core.apply(e);
   };
   const beeps: number[] = [];
+  /** Подсказки: было ли шумно в этот момент */
+  const prompts: boolean[] = [];
+  core.scorer.onNotHeard = () => prompts.push(core.isNoisy());
   core.scorer.onResult = (res) => {
     if (res.scored && res.outcome !== 'ok' && res.outcome !== 'missed') beeps.push(res.decidedAt);
   };
@@ -63,7 +68,7 @@ function simulate(seed: number, opts: { lateAt?: number[]; pauseAt?: number; sil
     }
   }
   log({ at: core.lastT, type: 'stop' });
-  return { core, events, wav, sr, hop, beeps };
+  return { core, events, wav, sr, hop, beeps, prompts };
 }
 
 describe('режим повтора даёт тот же итог', () => {
@@ -94,6 +99,20 @@ describe('режим повтора даёт тот же итог', () => {
     const s = summarize(late.core.scorer.scoredResults());
     expect(s.late).toBe(3);
     expect(late.beeps).toHaveLength(3);
+  });
+
+  it('перестал дышать: ложных выдохов нет, подсказка — «не слышу», а не «шумно»', () => {
+    const s = simulate(77, { silentFrom: 14 });
+    const last = s.core.scorer.cycles[13];
+    expect(s.core.detections.filter((d) => d.start > last.start + last.lengthSec)).toHaveLength(0);
+    expect(s.prompts.length).toBeGreaterThan(0);
+    expect(s.prompts).not.toContain(true);
+  });
+
+  it('фон стал громче порога: подсказка — «шумно»', () => {
+    const s = simulate(77, { noiseFrom: 100 });
+    expect(s.prompts.length).toBeGreaterThan(0);
+    expect(s.prompts).not.toContain(false);
   });
 
   it('проверка «слышно ли» на разогреве: дыхание — да, тишина — нет', () => {
