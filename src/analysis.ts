@@ -9,9 +9,9 @@ export interface Levels {
   db: Float64Array;
 }
 
-/** Уровень по шагам после среза НЧ — тем же кодом, что и в живой сессии. Вход — сэмплы WAV (k/32768). */
-export function levels(x: Float32Array, sampleRate: number, hopSec: number = CONFIG.meterHopSec, hpHz = 0, sections: number = CONFIG.hpSections): Levels {
-  const m = new LevelMeter(sampleRate, hopSec, hpHz, sections);
+/** Уровень по шагам после среза НЧ и ВЧ — тем же кодом, что и в живой сессии. Вход — сэмплы WAV (k/32768). */
+export function levels(x: Float32Array, sampleRate: number, hopSec: number = CONFIG.meterHopSec, hpHz = 0, sections: number = CONFIG.hpSections, lpHz = 0): Levels {
+  const m = new LevelMeter(sampleRate, hopSec, hpHz, sections, lpHz);
   const n = Math.floor(x.length / m.hop);
   const t = new Float64Array(n), db = new Float64Array(n);
   for (let j = 0; j < n * m.hop; j++) {

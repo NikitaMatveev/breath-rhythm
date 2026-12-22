@@ -7,13 +7,16 @@ export function quantize16(s: number): number {
   return Math.trunc(c < 0 ? c * 0x8000 : c * 0x7fff);
 }
 
-/** Срез низких частот: Баттерворт порядка 2·sections, каскад биквадов (RBJ). */
-export class HpCascade {
+/**
+ * Срез низких (hp) или высоких (lp) частот: Баттерворт порядка 2·sections, каскад биквадов (RBJ).
+ * hz = 0 — без среза; срез ВЧ на половине частоты дискретизации и выше тоже ничего не делает.
+ */
+export class Cascade {
   private c: Float64Array; // b0 b1 b2 a1 a2 на секцию
   private s: Float64Array; // x1 x2 y1 y2 на секцию
   readonly sections: number;
-  constructor(sampleRate: number, hz: number, sections: number) {
-    this.sections = hz > 0 ? sections : 0;
+  constructor(kind: 'hp' | 'lp', sampleRate: number, hz: number, sections: number) {
+    this.sections = hz > 0 && hz < sampleRate / 2 ? sections : 0;
     this.c = new Float64Array(this.sections * 5);
     this.s = new Float64Array(this.sections * 4);
     const n = this.sections * 2;
@@ -23,7 +26,8 @@ export class HpCascade {
       const alpha = Math.sin(w) / (2 * q);
       const cos = Math.cos(w);
       const a0 = 1 + alpha;
-      this.c.set([(1 + cos) / 2 / a0, -(1 + cos) / a0, (1 + cos) / 2 / a0, (-2 * cos) / a0, (1 - alpha) / a0], k * 5);
+      const b = kind === 'hp' ? 1 + cos : 1 - cos;
+      this.c.set([b / 2 / a0, (kind === 'hp' ? -b : b) / a0, b / 2 / a0, (-2 * cos) / a0, (1 - alpha) / a0], k * 5);
     }
   }
   process(x: number): number {
@@ -38,21 +42,23 @@ export class HpCascade {
   }
 }
 
-/** Уровень (RMS) шагами фиксированной длины после среза НЧ. Вход — 16-битные целые сэмплы. */
+/** Уровень (RMS) шагами фиксированной длины после среза НЧ, затем ВЧ. Вход — 16-битные целые сэмплы. */
 export class LevelMeter {
-  private hp: HpCascade;
+  private hp: Cascade;
+  private lp: Cascade;
   private sum = 0;
   private n = 0;
   readonly hop: number;
   /** Номер следующего шага */
   index = 0;
-  constructor(sampleRate: number, hopSec: number, hpHz: number, sections: number) {
+  constructor(sampleRate: number, hopSec: number, hpHz: number, sections: number, lpHz = 0) {
     this.hop = Math.round(hopSec * sampleRate);
-    this.hp = new HpCascade(sampleRate, hpHz, sections);
+    this.hp = new Cascade('hp', sampleRate, hpHz, sections);
+    this.lp = new Cascade('lp', sampleRate, lpHz, sections);
   }
   /** Возвращает RMS, когда закончился шаг, иначе -1. */
   push(int16: number): number {
-    const y = this.hp.process(int16 / 32768);
+    const y = this.lp.process(this.hp.process(int16 / 32768));
     this.sum += y * y;
     if (++this.n === this.hop) {
       const rms = Math.sqrt(this.sum / this.hop);

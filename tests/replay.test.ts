@@ -6,7 +6,7 @@ import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
-function simulate(seed: number, opts: { noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
+function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
   const sr = 16000;
   const hop = Math.round(CONFIG.meterHopSec * sr);
   const plan = planSession(seed, { warmupSec: 60, mainSec: 120 });
@@ -41,7 +41,7 @@ function simulate(seed: number, opts: { noiseFrom?: number; lateAt?: number[]; p
   };
   // планировщик: цикл «добавляется», когда время доходит до его начала минус упреждение
   let next = 0, id = 0, calibrated = false, paused = false;
-  const m = new LevelMeter(sr, CONFIG.meterHopSec, CONFIG.detectorHpHz, CONFIG.hpSections);
+  const m = new LevelMeter(sr, CONFIG.meterHopSec, CONFIG.detectorHpHz, CONFIG.hpSections, opts.lpHz ?? 0);
   const wav = new Float32Array(x.length);
   for (let k = 0; k < x.length; k++) {
     const q = quantize16(x[k]);
@@ -77,11 +77,13 @@ describe('режим повтора даёт тот же итог', () => {
     'с опозданиями': { lateAt: [8, 11, 14] },
     'с паузой': { pauseAt: 110 },
     'с тишиной в конце': { silentFrom: 14 },
-  })) {
+    'со срезом ВЧ': { lpHz: 4000, lateAt: [8, 11] },
+    'со срезом ВЧ и паузой': { lpHz: 4000, pauseAt: 110 },
+  } as Record<string, Parameters<typeof simulate>[1]>)) {
     it(name, () => {
       const live = simulate(77, opts);
       const sc = live.core.scorer;
-      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec };
+      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
       const rep = replay(j, live.wav, live.sr);
       const res = (c: SessionCore) => c.scorer.cycles.map((x) => c.scorer.results.get(x.id));
       expect(rep.thresholdDb).toBe(live.core.thresholdDb);

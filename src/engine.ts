@@ -5,6 +5,7 @@ type Ctx = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 export interface StartOptions {
   hopSec: number;
   hpHz: number;
+  lpHz: number;
   sections: number;
   record: boolean;
 }

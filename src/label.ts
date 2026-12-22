@@ -44,7 +44,7 @@ async function analyse(j: SessionJournal): Promise<Analysis> {
   const { samples, sampleRate } = decodeWav(await blob.arrayBuffer());
   const calFrom = j.sessionOffsetSec + CONFIG.calibSkipSec;
   const variants = VARIANTS.map((v) => {
-    const l = levels(samples, sampleRate, CONFIG.meterHopSec, v.hpHz);
+    const l = levels(samples, sampleRate, CONFIG.meterHopSec, v.hpHz, CONFIG.hpSections, v.lpHz);
     const calib = calibrate(l, calFrom, j.warmupEndSec);
     return { id: v.id, name: v.name, levels: l, calib, dets: detect(l, calib.thresholdDb) };
   });
@@ -69,6 +69,35 @@ async function analyse(j: SessionJournal): Promise<Analysis> {
   analyses.set(j.id, a);
   return a;
 }
+
+/** Та же запись, но пороги — из другой записи (для проверки утечки: в ней самой нет выдохов). */
+function withThresholdsOf(a: Analysis, other: Analysis): Analysis {
+  return {
+    ...a,
+    variants: a.variants.map((v, i) => {
+      const calib = other.variants[i].calib;
+      return { ...v, calib, dets: detect(v.levels, calib.thresholdDb) };
+    }),
+  };
+}
+
+const thrFrom = $<HTMLSelectElement>('thrFrom');
+function fillThrFrom(id: string) {
+  thrFrom.innerHTML = '';
+  thrFrom.add(new Option('по этой записи', ''));
+  for (const j of journals) if (j.id !== id) thrFrom.add(new Option(`из записи ${new Date(j.createdAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}`, j.id));
+}
+thrFrom.addEventListener('change', async () => {
+  if (!cur) return;
+  const c = cur, id = thrFrom.value;
+  const other = journals.find((j) => j.id === id);
+  const own = await analyse(c.j);
+  const a = other ? withThresholdsOf(own, await analyse(other)) : own;
+  if (cur !== c || thrFrom.value !== id) return; // за время анализа выбрали другое
+  c.a = a;
+  renderOne();
+  draw();
+});
 
 // ---------- список ----------
 async function loadList() {
@@ -108,6 +137,7 @@ async function openSession(id: string) {
   cur = { j, a, labels: [...(l?.exhales ?? [])].sort((x, y) => x - y), complete: l?.complete ?? false };
   viewStart = Math.max(0, j.sessionOffsetSec - 1);
   cursor = viewStart;
+  fillThrFrom(id);
   $('edTitle').textContent = `Запись от ${new Date(j.createdAt).toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' })} · ${fmtTime(j.durationSec)} · ${j.microphone}`;
   ($('complete') as HTMLInputElement).checked = cur.complete;
   renderList();
@@ -228,6 +258,17 @@ function renderOne() {
   if (!cur) return;
   const c = cur;
   $('labCount').textContent = `отметок: ${c.labels.length}`;
+  if (!c.labels.length && thrFrom.value) {
+    $('metricsOne').innerHTML =
+      '<tr><th>Анализ</th><th class="num">Порог</th><th class="num">Найдено без отметок (ложных)</th></tr>' +
+      c.a.variants
+        .map((v) => {
+          const n = v.dets.filter((t) => t >= c.j.sessionOffsetSec).length;
+          return `<tr><td>${v.name}</td><td class="num">${v.calib.thresholdDb.toFixed(1)} дБ</td><td class="num ${cls(n === 0)}">${n}</td></tr>`;
+        })
+        .join('');
+    return;
+  }
   if (!c.labels.length) {
     $('metricsOne').innerHTML = '<tr><td class="muted">Поставьте отметки, и здесь появится сравнение.</td></tr>';
     return;

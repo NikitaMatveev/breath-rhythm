@@ -30,6 +30,7 @@
       <span id="clock" class="mono"></span>
       <span class="seg" id="zoom"></span>
       <label>Показать анализ <select id="variantSel"></select></label>
+      <label>Порог <select id="thrFrom"></select></label>
       <label><input type="checkbox" id="showDet" checked /> найденные выдохи</label>
     </div>
     <canvas id="overview" height="48"></canvas>
@@ -50,6 +51,7 @@
     </div>
     <h3>Сравнение с разметкой этой записи</h3>
     <table class="metrics" id="metricsOne"></table>
+    <p class="hint"><strong>Проверка утечки</strong> (человек не дышит в микрофон, эталон играет): выберите «Порог» из обычной записи с тем же положением микрофона. По самой записи без дыхания порог подстроился бы под утечку. Должно быть ноль найденных выдохов.</p>
   </section>
 
   <section>

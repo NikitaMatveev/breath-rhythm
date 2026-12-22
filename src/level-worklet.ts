@@ -1,4 +1,4 @@
-// AudioWorklet: квантует микрофон в 16 бит, считает уровень после среза НЧ,
+// AudioWorklet: квантует микрофон в 16 бит, считает уровень после среза НЧ и ВЧ,
 // по желанию пересылает сэмплы для записи. Отсчёт идёт от команды start.
 import { LevelMeter, quantize16 } from './dsp';
 
@@ -13,6 +13,7 @@ interface StartMsg {
   type: 'start';
   hopSec: number;
   hpHz: number;
+  lpHz: number;
   sections: number;
   record: boolean;
 }
@@ -49,7 +50,7 @@ class LevelProcessor extends AudioWorkletProcessor {
     if (this.pendingStart) {
       const s = this.pendingStart;
       this.pendingStart = null;
-      this.meter = new LevelMeter(sampleRate, s.hopSec, s.hpHz, s.sections);
+      this.meter = new LevelMeter(sampleRate, s.hopSec, s.hpHz, s.sections, s.lpHz);
       this.record = s.record;
       this.bufLen = 0;
       // первый сэмпл этого блока — ноль времени записи

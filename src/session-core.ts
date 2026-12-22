@@ -120,15 +120,15 @@ export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Arr
 
 /**
  * Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок.
- * Допуск и задержка — из журнала; в старых журналах их нет: тогда ±1 с и без задержки, как было.
+ * Допуск и задержка — из журнала; в старых журналах их нет: тогда ±1 с и без задержки, как было. Нет lpHz — среза ВЧ не было.
  */
 export function replay(
-  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number },
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number },
   samples: Float32Array,
   sampleRate: number,
 ): SessionCore {
   const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0 });
-  const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections);
+  const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections, j.lpHz ?? 0);
   let e = 0;
   const ev = j.events;
   while (e < ev.length && ev[e].at < 0) core.apply(ev[e++]);

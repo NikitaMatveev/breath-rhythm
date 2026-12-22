@@ -97,7 +97,7 @@ $('btnPermit').addEventListener('click', async () => {
 async function startMeter(record: boolean) {
   const e = engine!;
   const hop = Math.round(CONFIG.meterHopSec * e.ctx.sampleRate);
-  const zero = await e.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record });
+  const zero = await e.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, lpHz: CONFIG.detectorLpHz, sections: CONFIG.hpSections, record });
   e.onLevel = (i, rms) => onLevel(zero + hopCenter(i, hop, e.ctx.sampleRate), toDb(rms));
 }
 
@@ -469,7 +469,7 @@ function buildReport() {
     checks,
     thresholdDb,
     thresholdSource: thresholdManual ? 'manual' : 'measured',
-    levelFilter: { hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections },
+    levelFilter: { hpHz: CONFIG.detectorHpHz, lpHz: CONFIG.detectorLpHz, sections: CONFIG.hpSections },
     calibration: calibFromMeasures(),
     measures: Object.fromEntries(
       Object.entries(measures).map(([k, v]) => [k, { median: round(v!.median), p90: round(v!.p90), p95: round(v!.p95), max: round(v!.max) }]),

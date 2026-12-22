@@ -32,6 +32,8 @@ export interface Journal {
   sampleRate: number;
   hop: number;
   hpHz: number;
+  /** Срез ВЧ, Гц; 0 или нет поля (старые журналы) — без среза */
+  lpHz: number;
   sections: number;
   microphone: string;
   referenceVolume: number;
@@ -283,7 +285,7 @@ class LiveSession {
       );
     };
     a.onLevel = (i, rms) => this.onLevel(i, rms);
-    this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, record: debug });
+    this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, lpHz: CONFIG.detectorLpHz, sections: CONFIG.hpSections, record: debug });
 
     p.stop();
     p.lookaheadSec = 1.5;
@@ -589,6 +591,7 @@ class LiveSession {
       sampleRate: this.a.ctx.sampleRate,
       hop: this.core.hop,
       hpHz: CONFIG.detectorHpHz,
+      lpHz: CONFIG.detectorLpHz,
       sections: CONFIG.hpSections,
       microphone: this.a.track?.label ?? '',
       referenceVolume: Number(refVol.value),
