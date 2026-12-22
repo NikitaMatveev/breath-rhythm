@@ -2,7 +2,11 @@ import { CONFIG } from './config';
 
 // Оценка сбоев — без звука, только числа. Таблица «Что считается сбоем» из ТЗ.
 
-export type Outcome = 'ok' | 'early' | 'late' | 'missed';
+/**
+ * early — только в журналах до 22.12.2026 (ignoreEarly = false).
+ * skipped — в цикле был только ранний звук (сглатывание или ранний выдох): не сбой и не «не расслышан», в итог не идёт.
+ */
+export type Outcome = 'ok' | 'early' | 'late' | 'missed' | 'skipped';
 
 export interface ScoreCycle {
   id: number;
@@ -33,6 +37,8 @@ export interface ScorerOptions {
   toleranceSec?: number;
   /** Постоянная задержка распознанного выдоха, с: ожидаемый момент = начало выдоха эталона + lagSec */
   lagSec?: number;
+  /** Звук раньше допуска не занимает цикл: «поспешил» не отслеживается */
+  ignoreEarly?: boolean;
   /** Сколько ждать подтверждения выдоха после границы, прежде чем решить «не расслышан» */
   finalizeDelaySec?: number;
   promptAfter?: number;
@@ -42,6 +48,7 @@ export class Scorer {
   readonly windowSec: number;
   readonly toleranceSec: number;
   readonly lagSec: number;
+  readonly ignoreEarly: boolean;
   readonly finalizeDelaySec: number;
   readonly promptAfter: number;
   /** Отсортированы по началу выдоха */
@@ -49,6 +56,8 @@ export class Scorer {
   results = new Map<number, CycleResult>();
   paused = false;
   private missedRun = 0;
+  /** Ранний звук в цикле, у которого ещё нет результата: id цикла → начало звука */
+  private earlySound = new Map<number, number>();
 
   /** Новый результат (для сигнала сбоя) */
   onResult: (r: CycleResult) => void = () => {};
@@ -62,6 +71,7 @@ export class Scorer {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
     this.toleranceSec = o.toleranceSec ?? CONFIG.toleranceSec;
     this.lagSec = o.lagSec ?? CONFIG.lagSec;
+    this.ignoreEarly = o.ignoreEarly ?? CONFIG.ignoreEarly;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
   }
@@ -71,8 +81,8 @@ export class Scorer {
     this.cycles.sort((a, b) => a.exhaleStart - b.exhaleStart);
   }
 
-  /** Подтверждённый выдох, начавшийся в момент start. */
-  exhale(start: number, now: number): CycleResult | null {
+  /** Подтверждённый выдох, начавшийся в момент start; gapSec — сколько перед ним было тихо. */
+  exhale(start: number, now: number, gapSec = Infinity): CycleResult | null {
     if (this.paused || !this.cycles.length) return null;
     let best: ScoreCycle | null = null;
     let bestD = Infinity;
@@ -88,6 +98,15 @@ export class Scorer {
     // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
     if (this.results.has(best.id)) return null;
     const dev = start - this.target(best);
+    if (this.ignoreEarly) {
+      const early = this.earlySound.has(best.id);
+      // Ранний выдох с провалом громкости — всё ещё тот же выдох, а не опоздание.
+      if (early && gapSec < CONFIG.earlyJoinGapSec) return null;
+      if (dev < -this.toleranceSec) {
+        if (!early) this.earlySound.set(best.id, start);
+        return null;
+      }
+    }
     const outcome: Outcome = Math.abs(dev) <= this.toleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
     return this.decide({
       cycleId: best.id,
@@ -106,7 +125,16 @@ export class Scorer {
       const c = this.cycles[i];
       if (this.results.has(c.id)) continue;
       if (now - this.boundary(i) < this.finalizeDelaySec) break;
-      this.decide({ cycleId: c.id, outcome: 'missed', deviation: null, far: false, exhaleAt: null, decidedAt: now, scored: c.scored });
+      const early = this.earlySound.get(c.id);
+      this.decide({
+        cycleId: c.id,
+        outcome: early === undefined ? 'missed' : 'skipped',
+        deviation: early === undefined ? null : early - this.target(c),
+        far: false,
+        exhaleAt: early ?? null,
+        decidedAt: now,
+        scored: c.scored,
+      });
     }
   }
 
@@ -130,7 +158,8 @@ export class Scorer {
           this.prompted = true;
           this.onNotHeard();
         }
-      } else {
+      } else if (r.outcome !== 'skipped') {
+        // skipped счёт не меняет: сглатывание не доказывает, что дыхание слышно
         this.missedRun = 0;
         if (this.prompted) {
           this.prompted = false;
@@ -196,6 +225,7 @@ export function summarize(rs: { outcome: Outcome; far: boolean }[]): Summary {
       s.notHeard++;
       continue; // не прерывает и не удлиняет серию
     }
+    if (r.outcome === 'skipped') continue;
     s.heard++;
     if (r.outcome === 'ok') {
       s.ok++;

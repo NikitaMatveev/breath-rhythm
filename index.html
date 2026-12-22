@@ -12,7 +12,7 @@
   <div id="scrStart">
     <header>
       <h1>Дыхание в ритме</h1>
-      <p class="sub">Вдыхайте носом и выдыхайте ртом вместе с эталоном: вдох 3 с, задержка, выдох 4 с. Длина задержки меняется без предупреждения — выдыхайте, когда услышите выдох эталона.</p>
+      <p class="sub">Вдыхайте носом и выдыхайте ртом вместе с эталоном: вдох 3 с, задержка, выдох 4 с. Длина задержки меняется каждый цикл — выдыхайте, когда услышите выдох эталона.</p>
     </header>
     <p id="browserWarn" class="warn" hidden></p>
     <p id="startError" class="callout error" hidden></p>
@@ -58,6 +58,10 @@
   <div id="scrRun" class="run" hidden>
     <p id="runPhase" class="muted"></p>
     <p id="runText" class="runText"></p>
+    <div id="guide" class="guide" hidden>
+      <div class="guideBar"><div id="guideFill"></div><div id="guideMark"></div></div>
+      <p class="muted">Громкость выдоха: доведите полоску до отметки</p>
+    </div>
     <p id="runMsg" class="runMsg"></p>
     <p id="notice" class="callout notice" role="alert" hidden><span id="noticeText"></span></p>
     <button id="btnStop">Стоп</button>
@@ -76,7 +80,7 @@
       <div class="tiles">
         <div><span id="sumStreak" class="mid"></span><span class="muted">самая длинная серия в ритме</span></div>
         <div><span id="sumNotHeard" class="mid"></span><span class="muted">циклов не расслышано</span></div>
-        <div><span id="sumEarly" class="mid"></span><span class="muted">поспешил</span></div>
+        <div id="tileEarly" hidden><span id="sumEarly" class="mid"></span><span class="muted">поспешил</span></div>
         <div><span id="sumLate" class="mid"></span><span class="muted">опоздал</span></div>
       </div>
       <p id="sumWarn" class="callout warn" hidden>Не расслышано больше 20% циклов — результат неточный. Проверьте, что микрофон у рта.</p>

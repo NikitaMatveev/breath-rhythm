@@ -3,7 +3,7 @@ import type { CycleResult, ScoreCycle } from './scoring';
 
 const NS = 'http://www.w3.org/2000/svg';
 
-/** График итога: по горизонтали — время основной части, по вертикали — отклонение (вверх «опоздал», вниз «поспешил»). */
+/** График итога: по горизонтали — время основной части, по вертикали — отклонение (вверх «опоздал»; вниз «поспешил» — только у старых журналов). */
 export function renderChart(
   el: HTMLElement,
   results: (CycleResult & { cycle: ScoreCycle })[],
@@ -15,17 +15,19 @@ export function renderChart(
   const W = 900, H = 340, L = 64, R = 16, T = 28, B = 66;
   const lim = CONFIG.windowSec;
   const x = (t: number) => L + ((t - from) / Math.max(1, to - from)) * (W - L - R);
-  const y = (d: number) => T + ((lim - d) / (2 * lim)) * (H - T - B);
+  const hasEarly = results.some((r) => r.outcome === 'early');
+  const low = hasEarly ? -lim : -1; // допуск не бывает больше 1 с
+  const y = (d: number) => T + ((lim - d) / (lim - low)) * (H - T - B);
   const parts: string[] = [];
   const add = (s: string) => parts.push(s);
 
   add(`<rect class="band" x="${L}" y="${y(tol)}" width="${W - L - R}" height="${y(-tol) - y(tol)}"/>`);
-  for (const d of [-4, -2, 0, 2, 4].filter((v) => Math.abs(v) <= lim)) {
+  for (const d of [-4, -2, 0, 2, 4].filter((v) => v >= low && v <= lim)) {
     add(`<line class="${d === 0 ? 'zero' : 'axis'}" x1="${L}" x2="${W - R}" y1="${y(d)}" y2="${y(d)}"/>`);
     add(`<text x="${L - 8}" y="${y(d) + 4}" text-anchor="end">${d > 0 ? '+' : ''}${d} с</text>`);
   }
   add(`<text x="${L}" y="${T - 10}">↑ опоздал</text>`);
-  add(`<text x="${L}" y="${H - B + 18}">↓ поспешил</text>`);
+  if (hasEarly) add(`<text x="${L}" y="${H - B + 18}">↓ поспешил</text>`);
 
   // время
   const span = to - from;
@@ -41,6 +43,7 @@ export function renderChart(
   }
 
   for (const r of results) {
+    if (r.outcome === 'skipped') continue;
     const cx = x(r.cycle.exhaleStart);
     if (r.outcome === 'missed') {
       const cy = y(0), s = 5;

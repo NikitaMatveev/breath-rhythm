@@ -1,5 +1,6 @@
 import { CONFIG } from './config';
 import { renderChart } from './chart';
+import { LevelGuide } from './guide';
 import { looksLikeHeadset, micErrorText } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
@@ -38,6 +39,8 @@ export interface Journal {
   toleranceSec: number;
   /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
   lagSec: number;
+  /** «Поспешил» не отслеживается (нет в журналах до 22.12.2026: тогда ранний выдох — сбой) */
+  ignoreEarly: boolean;
   events: CoreEvent[];
   thresholdDb: number | null;
   calibs: CalibDecision[];
@@ -235,6 +238,7 @@ class LiveSession {
   heardOk = false;
   nextHeardCheck: number | null = null;
   introDone = false;
+  readonly guide = new LevelGuide();
   /** Порог посчитан в конце разогрева; дальше разогрев может продлеваться, только чтобы досказать надписи */
   calibOk = false;
   heardCount = 0;
@@ -261,7 +265,7 @@ class LiveSession {
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
     this.core = new SessionCore(hop, a.ctx.sampleRate, { toleranceSec: tolerance, lagSec: CONFIG.lagSec });
     this.core.scorer.onResult = (r) => {
-      if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
+      if (r.scored && r.outcome === 'late') this.b.play();
     };
     this.core.scorer.onNotHeard = () =>
       this.startAlert(
@@ -367,6 +371,9 @@ class LiveSession {
       this.heardCount = this.core.detections.length;
       if (this.alert?.stopMessage) this.clearAlert();
     }
+    if (this.warmStartRec !== null && this.core.lastT >= this.warmStartRec + CONFIG.calibSkipSec)
+      this.guide.push(this.core.lastT, this.core.db[this.core.db.length - 1], this.core.thresholdDb);
+    this.tickBetter();
     this.tickHeard();
     this.tickAlert();
     if (this.state === 'main' && this.endRec !== null && this.core.lastT >= this.endRec + 0.7) this.finish(false);
@@ -414,19 +421,32 @@ class LiveSession {
     this.queueTexts(CONFIG.intro.after, CONFIG.introStepSec, () => (this.introDone = true));
   }
 
-  /** На разогреве: после heardCheckCycles циклов и затем после каждого — слышно ли дыхание. */
+  /** Полоска нужна, пока проверяется звук или висит подсказка. */
+  get guideVisible() {
+    return (this.state === 'warmup' && !this.heardOk) || this.alert !== null;
+  }
+
+  /** Выдох дошёл до отметки — сразу говорим об этом, не дожидаясь проверки. */
+  private tickBetter() {
+    const al = this.alert;
+    if (!al || al.stopMessage || this.guide.lastGoodAt <= al.t0) return;
+    this.clearAlert();
+    if (!this.heardOk) this.setText(CONFIG.intro.better);
+  }
+
+  /** На разогреве: после heardCheckCycles циклов и затем каждую секунду — слышно ли дыхание. */
   private tickHeard() {
     if (this.state !== 'warmup' || this.heardOk || this.warmStartRec === null) return;
     const cyc = CONFIG.warmupCycleSec;
     this.nextHeardCheck ??= this.warmStartRec + CONFIG.heardCheckCycles * cyc + CONFIG.minExhaleSec + 0.1;
     const t = this.core.lastT;
     if (t < this.nextHeardCheck) return;
-    this.nextHeardCheck += cyc;
+    this.nextHeardCheck += CONFIG.heardCheckEverySec;
     const from = Math.max(this.warmStartRec + CONFIG.calibSkipSec, t - CONFIG.heardCheckCycles * cyc);
     if (this.core.heardCheck(from, t).ok) {
       this.clearAlert();
       this.markHeard();
-    } else if (!this.alert) {
+    } else if (!this.alert && t - this.guide.lastGoodAt > CONFIG.betterHoldSec) {
       this.stopIntro();
       this.setText(CONFIG.intro.notHeard);
       this.startAlert(CONFIG.intro.notHeard, null, false);
@@ -563,6 +583,7 @@ class LiveSession {
       referenceVolume: Number(refVol.value),
       toleranceSec: this.core.scorer.toleranceSec,
       lagSec: this.core.scorer.lagSec,
+      ignoreEarly: this.core.scorer.ignoreEarly,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -617,7 +638,18 @@ $('btnResume').addEventListener('click', () => live?.resume());
 function tick() {
   if (!live) return;
   $('runPhase').textContent = live.state === 'paused' ? 'Пауза' : '';
+  drawGuide(live);
   requestAnimationFrame(tick);
+}
+
+function drawGuide(s: LiveSession) {
+  $('guide').hidden = !s.guideVisible;
+  if (!s.guideVisible) return;
+  const v = s.guide.view(s.core.thresholdDb);
+  const fill = $('guideFill');
+  fill.style.width = `${(v?.fill ?? 0) * 100}%`;
+  fill.classList.toggle('good', v?.good ?? false);
+  $('guideMark').style.left = `${(v?.mark ?? CONFIG.calibMinMarginDb / CONFIG.guide.rangeDb) * 100}%`;
 }
 
 // пауза: вкладка в фоне, смена аудиоустройства, отключение микрофона
@@ -642,12 +674,13 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumFails').textContent = `${s.fails} из ${s.heard}`;
   $('sumStreak').textContent = String(s.longestStreak);
   $('sumNotHeard').textContent = String(s.notHeard);
+  $('tileEarly').hidden = core.scorer.ignoreEarly;
   $('sumEarly').textContent = String(s.early);
   $('sumLate').textContent = String(s.late);
   $('sumWarn').hidden = !s.unreliable;
-  const changes = core.scorer.cycles
-    .filter((c) => c.tempoChange)
-    .map((c) => ({ t: c.start, kind: c.tempoChange! }));
+  // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.
+  const everyCycle = main.length > 0 && main.every((c) => c.tempoChange);
+  const changes = everyCycle ? [] : core.scorer.cycles.filter((c) => c.tempoChange).map((c) => ({ t: c.start, kind: c.tempoChange! }));
   renderChart($('chart'), results, changes, from, to, core.scorer.toleranceSec);
   const rm = $('replayMatch');
   rm.hidden = !replay;

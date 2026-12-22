@@ -78,17 +78,25 @@ export function planSession(seed: number, o: PlanOptions): PlannedCycle[] {
   const mid = (min + max) / 2;
   let longT = 0, shortT = 0;
   const share = () => (longT + shortT > 0 ? longT / (longT + shortT) : target);
+  let lastDir = 0;
   const changeTempo = (): PlannedCycle['tempoChange'] => {
     // шаг не больше, чем позволяет диапазон хотя бы в одну сторону
     const room = Math.max(max - len, len - min);
-    const step = Math.min(between(sMin, sMax), room);
-    const pDown = share() >= target ? 1 - BALANCE_PUSH : BALANCE_PUSH;
-    let dir = r() < pDown ? -1 : 1;
-    if (len + dir * step > max + 1e-9 || len + dir * step < min - 1e-9) dir = -dir;
-    const next = Math.round((len + dir * step) * 100) / 100;
-    const c = next < len ? 'faster' : 'slower';
+    const lo = Math.min(sMin, room);
+    const canUp = len + lo <= max + 1e-9, canDown = len - lo >= min - 1e-9;
+    let dir: number;
+    if (canUp && canDown) {
+      // Чаще продолжаем в ту же сторону: у границ поворот и так вынужденный, иначе паузы шли бы «длинная — короткая — длинная».
+      let pUp = lastDir > 0 ? KEEP_DIR : lastDir < 0 ? 1 - KEEP_DIR : 0.5;
+      if (share() >= target) pUp *= BALANCE_PUSH;
+      dir = r() < pUp ? 1 : -1;
+    } else dir = canUp ? 1 : -1;
+    // размер шага — из того, что помещается в диапазон в эту сторону
+    const step = between(lo, Math.min(sMax, dir > 0 ? max - len : len - min));
+    const next = Math.min(max, Math.max(min, Math.round((len + dir * step) * 100) / 100));
+    lastDir = dir;
     len = next;
-    return c;
+    return dir < 0 ? 'faster' : 'slower';
   };
   // Первая смена — сразу на старте основной части: ровный темп только на разогреве.
   // Перебор длинных: длинная пауза держится меньше всего, короткая — дольше всего. Иначе — случайно.
@@ -113,5 +121,7 @@ export function planSession(seed: number, o: PlanOptions): PlannedCycle[] {
   return out;
 }
 
-/** Вероятность шага «в нужную сторону» — меньше 1, чтобы направление оставалось непредсказуемым. */
-const BALANCE_PUSH = 0.25;
+/** Вероятность продолжить в ту же сторону, если позволяет диапазон. */
+const KEEP_DIR = 0.8;
+/** Во столько раз реже шаг к длинной паузе, когда длинных уже достаточно. Больше 0, чтобы направление оставалось непредсказуемым. */
+const BALANCE_PUSH = 0.3;

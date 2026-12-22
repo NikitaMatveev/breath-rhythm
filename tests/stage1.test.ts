@@ -94,6 +94,27 @@ describe('офлайн-анализ на синтетике', () => {
   });
 });
 
+describe('смена паузы каждый цикл', () => {
+  it('нет двух одинаковых пауз подряд; длинных около 40% времени; без явного чередования «длиннее — короче»', () => {
+    let long = 0, total = 0, turns = 0, pairs = 0;
+    for (let seed = 0; seed < 500; seed++) {
+      const len = planSession(seed, { warmupSec: 60, mainSec: 300 }).filter((c) => c.phase === 'main').map((c) => c.lengthSec);
+      len.forEach((l, i) => {
+        total += l;
+        if (l > 10) long += l;
+        if (i) expect(Math.abs(l - len[i - 1])).toBeGreaterThanOrEqual(CONFIG.stepMinSec - 0.01);
+        if (i > 1) {
+          pairs++;
+          if ((l - len[i - 1]) * (len[i - 1] - len[i - 2]) < 0) turns++;
+        }
+      });
+    }
+    expect(long / total).toBeGreaterThan(0.37);
+    expect(long / total).toBeLessThan(0.45);
+    expect(turns / pairs).toBeLessThan(0.7); // у независимых случайных чисел — 2/3
+  });
+});
+
 describe('резкость смены темпа', () => {
   for (const [key, p] of Object.entries(CONFIG.sharpness)) {
     it(`${key}: шаг в пределах ${p.stepMin}–${p.stepMax} с или упирается в границы диапазона`, () => {
