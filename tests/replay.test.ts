@@ -6,7 +6,7 @@ import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
-function simulate(seed: number, opts: { swallowAt?: number[]; ignoreEarly?: boolean; lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
+function simulate(seed: number, opts: { lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
   const sr = 16000;
   const hop = Math.round(CONFIG.meterHopSec * sr);
   const plan = planSession(seed, { warmupSec: 60, mainSec: 120 });
@@ -24,13 +24,7 @@ function simulate(seed: number, opts: { swallowAt?: number[]; ignoreEarly?: bool
     for (let i = Math.floor(on * sr); i < Math.min(x.length, (on + len) * sr); i++) x[i] += 0.01 * rnd();
   });
 
-  // сглатывание: громкий звук 0,6 с за 1,5 с до выдоха
-  for (const k of opts.swallowAt ?? []) {
-    const on = off + plan[k].exhaleStart - 1.5;
-    for (let i = Math.floor(on * sr); i < (on + 0.6) * sr; i++) x[i] += 0.01 * rnd();
-  }
-
-  const core = new SessionCore(hop, sr, { ignoreEarly: opts.ignoreEarly });
+  const core = new SessionCore(hop, sr);
   const events: CoreEvent[] = [];
   const log = (e: CoreEvent) => {
     events.push(e);
@@ -78,13 +72,11 @@ describe('режим повтора даёт тот же итог', () => {
     'с опозданиями': { lateAt: [8, 11, 14] },
     'с паузой': { pauseAt: 110 },
     'с тишиной в конце': { silentFrom: 14 },
-    'со сглатыванием': { swallowAt: [10, 13] },
-    'старый журнал, «поспешил» — сбой': { swallowAt: [10, 13], ignoreEarly: false },
   })) {
     it(name, () => {
       const live = simulate(77, opts);
       const sc = live.core.scorer;
-      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(sc.ignoreEarly ? { ignoreEarly: true } : {}) };
+      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec };
       const rep = replay(j, live.wav, live.sr);
       const res = (c: SessionCore) => c.scorer.cycles.map((x) => c.scorer.results.get(x.id));
       expect(rep.thresholdDb).toBe(live.core.thresholdDb);
@@ -102,14 +94,6 @@ describe('режим повтора даёт тот же итог', () => {
     const s = summarize(late.core.scorer.scoredResults());
     expect(s.late).toBe(3);
     expect(late.beeps).toHaveLength(3);
-  });
-
-  it('сглатывание перед выдохом — не сбой и без сигнала', () => {
-    const now = simulate(77, { swallowAt: [10, 13] });
-    expect(summarize(now.core.scorer.scoredResults())).toMatchObject({ fails: 0, notHeard: 0 });
-    expect(now.beeps).toHaveLength(0);
-    const before = simulate(77, { swallowAt: [10, 13], ignoreEarly: false });
-    expect(summarize(before.core.scorer.scoredResults()).early).toBe(2);
   });
 
   it('проверка «слышно ли» на разогреве: дыхание — да, тишина — нет', () => {

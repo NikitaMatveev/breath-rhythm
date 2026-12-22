@@ -39,8 +39,6 @@ export interface Journal {
   toleranceSec: number;
   /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
   lagSec: number;
-  /** «Поспешил» не отслеживается (нет в журналах до 22.12.2026: тогда ранний выдох — сбой) */
-  ignoreEarly: boolean;
   events: CoreEvent[];
   thresholdDb: number | null;
   calibs: CalibDecision[];
@@ -265,7 +263,7 @@ class LiveSession {
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
     this.core = new SessionCore(hop, a.ctx.sampleRate, { toleranceSec: tolerance, lagSec: CONFIG.lagSec });
     this.core.scorer.onResult = (r) => {
-      if (r.scored && r.outcome === 'late') this.b.play();
+      if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
     this.core.scorer.onNotHeard = () =>
       this.startAlert(
@@ -583,7 +581,6 @@ class LiveSession {
       referenceVolume: Number(refVol.value),
       toleranceSec: this.core.scorer.toleranceSec,
       lagSec: this.core.scorer.lagSec,
-      ignoreEarly: this.core.scorer.ignoreEarly,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -674,7 +671,6 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumFails').textContent = `${s.fails} из ${s.heard}`;
   $('sumStreak').textContent = String(s.longestStreak);
   $('sumNotHeard').textContent = String(s.notHeard);
-  $('tileEarly').hidden = core.scorer.ignoreEarly;
   $('sumEarly').textContent = String(s.early);
   $('sumLate').textContent = String(s.late);
   $('sumWarn').hidden = !s.unreliable;

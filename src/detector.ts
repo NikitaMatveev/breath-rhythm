@@ -7,8 +7,6 @@ export interface ExhaleEvent {
   start: number;
   /** Момент подтверждения (через minExhaleSec) */
   confirmed: number;
-  /** Сколько было тихо перед началом, с */
-  gapSec: number;
 }
 
 /** Детектор начала выдоха по порогу громкости. Без звука — только числа. */
@@ -16,7 +14,6 @@ export class ExhaleDetector {
   private aboveSince: number | null = null;
   private lastAbove = -Infinity;
   private fired = false;
-  private prevEnd = -Infinity;
 
   constructor(
     public thresholdDb: number,
@@ -27,7 +24,6 @@ export class ExhaleDetector {
   reset() {
     this.aboveSince = null;
     this.lastAbove = -Infinity;
-    this.prevEnd = -Infinity;
     this.fired = false;
   }
 
@@ -41,11 +37,10 @@ export class ExhaleDetector {
       this.lastAbove = t;
       if (!this.fired && t - this.aboveSince >= this.minSec) {
         this.fired = true;
-        return { start: this.aboveSince, confirmed: t, gapSec: this.aboveSince - this.prevEnd };
+        return { start: this.aboveSince, confirmed: t };
       }
     } else if (this.aboveSince !== null && t - this.lastAbove > this.maxDipSec) {
       this.aboveSince = null;
-      this.prevEnd = this.lastAbove;
       this.fired = false;
     }
     return null;

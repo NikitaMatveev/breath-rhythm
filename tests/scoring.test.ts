@@ -7,13 +7,13 @@ const cycles = (n: number, scored = true): ScoreCycle[] =>
   Array.from({ length: n }, (_, i) => ({ id: i, start: i * 10, exhaleStart: i * 10 + 4, lengthSec: 10, tempoChange: null, scored }));
 
 function make(n = 5) {
-  const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0, finalizeDelaySec: 0.6, promptAfter: 3, ignoreEarly: false });
+  const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0, finalizeDelaySec: 0.6, promptAfter: 3 });
   cycles(n).forEach((c) => s.addCycle(c));
   return s;
 }
 const ex = (s: Scorer, start: number) => s.exhale(start, start + 0.5);
 
-describe('таблица «Что считается сбоем» (журналы до 22.12.2026: «поспешил» — сбой)', () => {
+describe('таблица «Что считается сбоем»', () => {
   it('В ритме: отличие не больше 1 с в любую сторону, без сигнала', () => {
     const s = make();
     expect(ex(s, 14.9)).toMatchObject({ cycleId: 1, outcome: 'ok', far: false });
@@ -37,7 +37,7 @@ describe('таблица «Что считается сбоем» (журнал�
 
   it('Сбой: далеко — выдох вне всех окон засчитывается ближайшему циклу', () => {
     // Циклы 13 с: выдохи эталона 5.2, 18.2 … окна [1.2, 9.2], [14.2, 22.2], между ними промежуток
-    const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0, ignoreEarly: false });
+    const s = new Scorer({ windowSec: 4, toleranceSec: 1, lagSec: 0 });
     [0, 1, 2].forEach((i) => s.addCycle({ id: i, start: i * 13, exhaleStart: i * 13 + 5.2, lengthSec: 13, tempoChange: null, scored: true }));
     expect(ex(s, 10)).toMatchObject({ cycleId: 0, outcome: 'late', far: true }); // ближе к 5.2
     expect(ex(s, 13.5)).toMatchObject({ cycleId: 1, outcome: 'early', far: true }); // ближе к 18.2
@@ -132,7 +132,7 @@ describe('чувствительность и подсказка по умолч
     const late = ex(s, 24.9)!; // +0,6 от ожидаемого
     expect(late.outcome).toBe('late');
     expect(late.deviation).toBeCloseTo(0.6);
-    expect(ex(s, 33.7)).toBeNull(); // −0,6: раньше допуска — не оценивается
+    expect(ex(s, 33.7)).toMatchObject({ outcome: 'early' }); // −0,6
   });
 
   it('«Не слышу дыхание» — после 2 нерасслышанных подряд, снимается, когда выдох снова услышан', () => {
@@ -149,50 +149,5 @@ describe('чувствительность и подсказка по умолч
     expect(heard).toBe(1);
     s.advance(60);
     expect(prompts).toBe(2); // после выдоха счёт заново: один нерасслышанный цикл 5
-  });
-});
-
-describe('«поспешил» не отслеживается', () => {
-  const mk = (n = 5) => {
-    const s = new Scorer({ windowSec: 4, toleranceSec: 0.5, lagSec: 0.3, finalizeDelaySec: 0.6, promptAfter: 2 });
-    cycles(n).forEach((c) => s.addCycle(c));
-    return s;
-  };
-
-  it('сглатывание перед выдохом не занимает цикл: оценивается настоящий выдох', () => {
-    const s = mk();
-    expect(ex(s, 11.5)).toBeNull();
-    expect(ex(s, 14.4)).toMatchObject({ cycleId: 1, outcome: 'ok' });
-    expect(ex(s, 21.5)).toBeNull();
-    expect(ex(s, 25.5)).toMatchObject({ cycleId: 2, outcome: 'late' });
-  });
-
-  it('только ранний звук: не сбой, не «не расслышан», в счёт не идёт', () => {
-    const s = mk();
-    ex(s, 1.5);
-    ex(s, 14.3);
-    s.advance(20);
-    expect(s.results.get(0)).toMatchObject({ outcome: 'skipped' });
-    expect(summarize(s.scoredResults())).toMatchObject({ heard: 1, fails: 0, early: 0, notHeard: 0, longestStreak: 1 });
-  });
-
-  it('ранний выдох с коротким провалом громкости не становится опозданием', () => {
-    const s = mk();
-    s.exhale(13, 13.5);
-    expect(s.exhale(15, 15.5, 0.1)).toBeNull();
-    s.advance(20);
-    expect(s.results.get(1)).toMatchObject({ outcome: 'skipped' });
-  });
-
-  it('сглатывание не сбрасывает и не увеличивает счёт «Не слышу дыхание»', () => {
-    const s = mk();
-    let prompts = 0;
-    s.onNotHeard = () => prompts++;
-    s.advance(10); // 0 — не расслышан
-    ex(s, 11.5); // 1 — только сглатывание
-    s.advance(20);
-    expect(prompts).toBe(0);
-    s.advance(30); // 2 — не расслышан
-    expect(prompts).toBe(1);
   });
 });

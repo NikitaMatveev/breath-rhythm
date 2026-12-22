@@ -48,8 +48,8 @@ export class SessionCore {
     if (this.detector && !this.paused) {
       const ev = this.detector.push(t, db);
       if (ev) {
-        this.detections.push({ start: ev.start, confirmed: ev.confirmed });
-        this.scorer.exhale(ev.start, t, ev.gapSec);
+        this.detections.push(ev);
+        this.scorer.exhale(ev.start, t);
       }
     }
     this.scorer.advance(t);
@@ -110,14 +110,14 @@ export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Arr
 
 /**
  * Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок.
- * Допуск, задержка и учёт «поспешил» — из журнала; в старых журналах их нет: тогда ±1 с, без задержки, «поспешил» — сбой, как было.
+ * Допуск и задержка — из журнала; в старых журналах их нет: тогда ±1 с и без задержки, как было.
  */
 export function replay(
-  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; ignoreEarly?: boolean },
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number },
   samples: Float32Array,
   sampleRate: number,
 ): SessionCore {
-  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, ignoreEarly: j.ignoreEarly ?? false });
+  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0 });
   const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections);
   let e = 0;
   const ev = j.events;
