@@ -2,7 +2,7 @@ import { CONFIG } from './config';
 import { saveFile } from './save';
 import { calibrateValues, type Calibration } from './analysis';
 import { ExhaleDetector, stats, toDb, type Stats } from './detector';
-import { looksLikeHeadset } from './devices';
+import { fillMicSelect, looksLikeHeadset, openMicFor } from './devices';
 import { hopCenter } from './dsp';
 import { SessionAudio } from './engine';
 import { BreathPlayer, Beeper, type CycleInfo } from './synth';
@@ -104,7 +104,7 @@ async function startMeter(record: boolean) {
 
 async function openMic(deviceId?: string) {
   if (!engine) return;
-  track = await engine.openMic(deviceId);
+  track = await openMicFor(engine, $<HTMLSelectElement>('micSelect'), deviceId);
   await refreshDevices();
   detector.reset();
   renderTrackSettings();
@@ -114,14 +114,7 @@ async function refreshDevices() {
   const devs = await navigator.mediaDevices.enumerateDevices();
   const mics = devs.filter((d) => d.kind === 'audioinput');
   const outs = devs.filter((d) => d.kind === 'audiooutput');
-  const currentMic = track?.getSettings().deviceId;
-
-  const micSel = $<HTMLSelectElement>('micSelect');
-  micSel.innerHTML = '';
-  for (const d of mics) {
-    const o = new Option(d.label || 'Микрофон без названия', d.deviceId, false, d.deviceId === currentMic);
-    micSel.add(o);
-  }
+  if (track) fillMicSelect($<HTMLSelectElement>('micSelect'), mics, track);
 
   const outSel = $<HTMLSelectElement>('outSelect');
   $('outLabel').hidden = !engine?.canChooseOutput;

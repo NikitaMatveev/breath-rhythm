@@ -1,7 +1,7 @@
 import { CONFIG } from './config';
 import { AudioEngine } from './audio';
 import { toDb } from './detector';
-import { looksLikeHeadset, micErrorText } from './devices';
+import { looksLikeHeadset, openMicFor, micErrorText } from './devices';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { store, type SessionJournal } from './store';
 import { BreathPlayer, playChime } from './synth';
@@ -70,12 +70,7 @@ $('btnPermit').addEventListener('click', async () => {
 
 async function openMic(deviceId?: string) {
   if (!engine) return;
-  track = await engine.openMic(deviceId);
-  const mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
-  const sel = $<HTMLSelectElement>('micSelect');
-  sel.innerHTML = '';
-  const cur = track.getSettings().deviceId;
-  for (const d of mics) sel.add(new Option(d.label || 'Микрофон без названия', d.deviceId, false, d.deviceId === cur));
+  track = await openMicFor(engine, $<HTMLSelectElement>('micSelect'), deviceId);
   $('micWarn').hidden = looksLikeHeadset(track.label);
 }
 $('micSelect').addEventListener('change', (e) => openMic((e.target as HTMLSelectElement).value));

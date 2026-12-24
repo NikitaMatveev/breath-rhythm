@@ -2,7 +2,7 @@ import { CONFIG } from './config';
 import { saveFile } from './save';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
-import { looksLikeHeadset, micErrorText, micProcessed } from './devices';
+import { looksLikeHeadset, micErrorText, micProcessed, openMicFor } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
@@ -175,13 +175,8 @@ async function ensureAudio() {
 
 async function openMic(deviceId?: string) {
   if (!audio) return;
-  const track = await audio.openMic(deviceId);
+  const track = await openMicFor(audio, $<HTMLSelectElement>('micSelect'), deviceId);
   const devs = await navigator.mediaDevices.enumerateDevices();
-  const mics = devs.filter((d) => d.kind === 'audioinput');
-  const sel = $<HTMLSelectElement>('micSelect');
-  sel.innerHTML = '';
-  const cur = track.getSettings().deviceId;
-  for (const d of mics) sel.add(new Option(d.label || 'Микрофон без названия', d.deviceId, false, d.deviceId === cur));
   $('micWarn').hidden = looksLikeHeadset(track.label);
   $('procWarn').hidden = !micProcessed(track.getSettings());
   $('macHint').hidden = !/Macintosh/.test(navigator.userAgent);
@@ -661,7 +656,10 @@ class LiveSession {
 $('btnStart').addEventListener('click', async () => {
   if (!audio || !player || !beeper || live) return;
   $('startError').hidden = true;
-  if (!audio.track || audio.track.readyState !== 'live') {
+  // телефон мог сменить микрофон уже после выбора: в списке один, а работает другой
+  const chosen = $<HTMLSelectElement>('micSelect').selectedOptions[0]?.text;
+  const swapped = !!audio.track?.label && !!chosen && audio.track.label !== chosen;
+  if (!audio.track || audio.track.readyState !== 'live' || swapped) {
     try {
       await openMic($<HTMLSelectElement>('micSelect').value || undefined);
     } catch (e) {

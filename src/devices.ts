@@ -21,3 +21,54 @@ export function micErrorText(e: unknown) {
   if (err.name === 'NotFoundError') return 'Микрофон не найден. Подключите проводные наушники с микрофоном.';
   return `Не удалось открыть микрофон: ${err.name} ${err.message}`;
 }
+
+type Mic = Pick<MediaDeviceInfo, 'deviceId' | 'label'>;
+
+/**
+ * Какой микрофон из списка работает на самом деле; −1 — в списке его нет.
+ * Верим названию трека: Safari на iPhone может включить микрофон наушников, а deviceId не совпасть ни с одним в списке.
+ */
+export function activeMicIndex(mics: Mic[], label: string, deviceId?: string) {
+  const byId = mics.findIndex((m) => m.deviceId === deviceId);
+  if (byId >= 0 && (!label || !mics[byId].label || mics[byId].label === label)) return byId;
+  const byLabel = label ? mics.findIndex((m) => m.label === label) : -1;
+  return byLabel >= 0 || label ? byLabel : byId;
+}
+
+/** Список микрофонов, в котором выбран тот, что работает. Если его в списке нет — добавляем строкой, а не показываем чужой. */
+export function fillMicSelect(sel: HTMLSelectElement, mics: Mic[], track: MediaStreamTrack) {
+  const id = track.getSettings().deviceId;
+  const at = activeMicIndex(mics, track.label, id);
+  sel.innerHTML = '';
+  mics.forEach((m, i) => sel.add(new Option(m.label || 'Микрофон без названия', m.deviceId, false, i === at)));
+  if (at < 0) sel.add(new Option(track.label || 'Микрофон без названия', id ?? '', false, true), 0);
+}
+
+/**
+ * Микрофон самого iPhone, если Safari включил вместо него микрофон беспроводных наушников (у них он рядом с динамиком
+ * и ловит эталон). Проводная гарнитура остаётся: её микрофон ближе ко рту.
+ */
+export function phoneMicInstead(mics: Mic[], label: string): Mic | null {
+  const phone = /iphone|ipad/i;
+  if (phone.test(label) || looksLikeHeadset(label)) return null;
+  return mics.find((m) => phone.test(m.label)) ?? null;
+}
+
+interface MicSource {
+  openMic(deviceId?: string): Promise<MediaStreamTrack>;
+}
+
+const listMics = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+
+/** Открыть микрофон: выбранный человеком или, если не выбран, подходящий; список показывает тот, что включился. */
+export async function openMicFor(src: MicSource, sel: HTMLSelectElement, deviceId?: string): Promise<MediaStreamTrack> {
+  let track = await src.openMic(deviceId);
+  let mics = await listMics();
+  const phone = deviceId ? null : phoneMicInstead(mics, track.label);
+  if (phone) {
+    track = await src.openMic(phone.deviceId);
+    mics = await listMics();
+  }
+  fillMicSelect(sel, mics, track);
+  return track;
+}
