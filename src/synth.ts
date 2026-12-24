@@ -161,6 +161,7 @@ export class BreathPlayer {
 /** Сигнал сбоя: короткий мягкий тон, не похожий на шум дыхания. */
 export class Beeper {
   private out: GainNode;
+  private pending = new Set<GainNode>();
   constructor(private ctx: AudioContext) {
     this.out = ctx.createGain();
     this.out.gain.value = CONFIG.beepVolume;
@@ -174,10 +175,12 @@ export class Beeper {
     const dur = CONFIG.beepSec;
     const env = ctx.createGain();
     env.gain.setValueAtTime(0, at);
-    env.gain.linearRampToValueAtTime(0.6, at + 0.015);
+    env.gain.linearRampToValueAtTime(0.6, at + CONFIG.beepAttackSec);
     env.gain.exponentialRampToValueAtTime(0.001, at + dur);
     env.connect(this.out);
-    for (const [mult, amp] of [[1, 1], [2, 0.25]] as const) {
+    this.pending.add(env);
+    // слабый второй тон: без него сигнал глухой, с сильным — звонкий
+    for (const [mult, amp] of [[1, 1], [2, 0.1]] as const) {
       const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = CONFIG.beepHz * mult;
@@ -188,12 +191,20 @@ export class Beeper {
       o.stop(at + dur + 0.02);
       o.onended = () => { o.disconnect(); g.disconnect(); };
     }
-    setTimeout(() => env.disconnect(), (at - ctx.currentTime + dur + 0.1) * 1000);
+    setTimeout(() => {
+      env.disconnect();
+      this.pending.delete(env);
+    }, (at - ctx.currentTime + dur + 0.1) * 1000);
+  }
+  /** Убрать сигналы, которые ещё не прозвучали. */
+  cancel() {
+    for (const env of this.pending) env.disconnect();
+    this.pending.clear();
   }
 }
 
 /** Короткий мягкий звук перехода от разогрева к основной части: два тона вверх, не похож на сигнал сбоя. */
-export function playChime(ctx: AudioContext, at: number, volume = 0.3) {
+export function playChime(ctx: AudioContext, at: number, volume: number = CONFIG.chimeVolume) {
   const out = ctx.createGain();
   out.gain.value = volume;
   out.connect(ctx.destination);

@@ -151,3 +151,51 @@ describe('чувствительность и подсказка по умолч
     expect(prompts).toBe(2); // после выдоха счёт заново: один нерасслышанный цикл 5
   });
 });
+
+describe('задержка подстраивается под реакцию', () => {
+  const mk = (lagMinSec?: number) => {
+    const s = new Scorer({ windowSec: 4, toleranceSec: 0.5, lagSec: 0.3, lagMinSec });
+    cycles(12).forEach((c) => s.addCycle(c));
+    return s;
+  };
+  /** Выдох в цикле i с реакцией r */
+  const at = (s: Scorer, i: number, r: number) => ex(s, i * 10 + 4 + r)!;
+
+  it('начинает с 0,3; после 3 точных подряд сдвигается к реакции, но не ниже 0,1', () => {
+    const s = mk(0.1);
+    at(s, 0, 0.15);
+    at(s, 1, 0.15);
+    expect(s.currentLagSec).toBe(0.3);
+    at(s, 2, 0.15);
+    expect(s.currentLagSec).toBeCloseTo(0.15);
+    [3, 4, 5].forEach((i) => at(s, i, 0));
+    expect(s.currentLagSec).toBe(0.1);
+    expect(at(s, 6, 0.7).outcome).toBe('late'); // при 0,3 было бы «в ритме»
+  });
+
+  it('стал медленнее — возвращается, но не выше 0,3', () => {
+    const s = mk(0.1);
+    [0, 1, 2].forEach((i) => at(s, i, 0.1));
+    [3, 4, 5].forEach((i) => at(s, i, 0.5));
+    expect(s.currentLagSec).toBe(0.3);
+  });
+
+  it('сбой не сдвигает задержку и начинает счёт заново', () => {
+    const s = mk(0.1);
+    at(s, 0, 0.1);
+    at(s, 1, 0.1);
+    expect(at(s, 2, -1).outcome).toBe('early');
+    at(s, 3, 0.1);
+    at(s, 4, 0.1);
+    expect(s.currentLagSec).toBe(0.3);
+    at(s, 5, 0.1);
+    expect(s.currentLagSec).toBeCloseTo(0.1);
+  });
+
+  it('без lagMinSec задержка постоянная — старые журналы', () => {
+    const s = mk();
+    [0, 1, 2, 3].forEach((i) => at(s, i, 0.1));
+    expect(s.currentLagSec).toBe(0.3);
+    expect(s.results.get(0)).not.toHaveProperty('lagSec');
+  });
+});

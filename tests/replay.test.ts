@@ -6,7 +6,7 @@ import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
-function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number }) {
+function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number; noiseAmp?: number; adapt?: boolean }) {
   const sr = 16000;
   const hop = Math.round(CONFIG.meterHopSec * sr);
   const plan = planSession(seed, { warmupSec: 60, mainSec: 120 });
@@ -24,9 +24,9 @@ function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateA
     for (let i = Math.floor(on * sr); i < Math.min(x.length, (on + len) * sr); i++) x[i] += 0.01 * rnd();
   });
 
-  if (opts.noiseFrom !== undefined) for (let i = Math.floor(opts.noiseFrom * sr); i < x.length; i++) x[i] += 0.02 * rnd();
+  if (opts.noiseFrom !== undefined) for (let i = Math.floor(opts.noiseFrom * sr); i < x.length; i++) x[i] += (opts.noiseAmp ?? 0.02) * rnd();
 
-  const core = new SessionCore(hop, sr);
+  const core = opts.adapt ? new SessionCore(hop, sr, { lagMinSec: CONFIG.lagMinSec }, true) : new SessionCore(hop, sr);
   const events: CoreEvent[] = [];
   const log = (e: CoreEvent) => {
     events.push(e);
@@ -78,12 +78,13 @@ describe('режим повтора даёт тот же итог', () => {
     'с паузой': { pauseAt: 110 },
     'с тишиной в конце': { silentFrom: 14 },
     'со срезом ВЧ': { lpHz: 4000, lateAt: [8, 11] },
+    'с подстройкой, шумом и паузой': { lpHz: 4000, adapt: true, noiseFrom: 100, noiseAmp: 0.002, pauseAt: 130 },
     'со срезом ВЧ и паузой': { lpHz: 4000, pauseAt: 110 },
   } as Record<string, Parameters<typeof simulate>[1]>)) {
     it(name, () => {
       const live = simulate(77, opts);
       const sc = live.core.scorer;
-      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
+      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { lagMinSec: CONFIG.lagMinSec, noiseAdapt: true } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
       const rep = replay(j, live.wav, live.sr);
       const res = (c: SessionCore) => c.scorer.cycles.map((x) => c.scorer.results.get(x.id));
       expect(rep.thresholdDb).toBe(live.core.thresholdDb);
@@ -115,6 +116,30 @@ describe('режим повтора даёт тот же итог', () => {
     const s = simulate(77, { noiseFrom: 100 });
     expect(s.prompts.length).toBeGreaterThan(0);
     expect(s.prompts).not.toContain(false);
+  });
+
+  describe('порог следует за шумом', () => {
+    // шум втрое-вчетверо громче прежнего фона, но тише выдоха (0,01)
+    const noisy = { noiseFrom: 90, noiseAmp: 0.0035 };
+    it('шум вырос, но выдох громче: с подстройкой слышно, без неё — нет', () => {
+      const off = summarize(simulate(77, noisy).core.scorer.scoredResults());
+      const on = simulate(77, { ...noisy, adapt: true });
+      const s = summarize(on.core.scorer.scoredResults());
+      expect(off.notHeard).toBeGreaterThan(3);
+      expect(s.notHeard).toBeLessThanOrEqual(2);
+      expect(s.fails).toBeLessThanOrEqual(1);
+      expect(on.core.thresholdDb!).toBeGreaterThan(on.core.calibs[0].calib.thresholdDb);
+    });
+    it('шум громче выдоха: по-прежнему «шумно»', () => {
+      const s = simulate(77, { noiseFrom: 100, adapt: true });
+      expect(s.prompts.length).toBeGreaterThan(0);
+      expect(s.prompts).not.toContain(false);
+    });
+    it('тишина порог не опускает и ложных выдохов не даёт', () => {
+      const s = simulate(77, { silentFrom: 14, adapt: true });
+      expect(s.core.thresholdDb!).toBeGreaterThanOrEqual(s.core.calibs[0].calib.thresholdDb);
+      expect(s.prompts).not.toContain(true);
+    });
   });
 
   it('проверка «слышно ли» на разогреве: дыхание — да, тишина — нет', () => {

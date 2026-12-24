@@ -13,7 +13,6 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 type SharpKey = keyof typeof CONFIG.sharpness;
 
 const LS = {
-  vol: 'br.referenceVolume',
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
@@ -41,6 +40,10 @@ export interface Journal {
   toleranceSec: number;
   /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
   lagSec: number;
+  /** Задержка подстраивалась под человека до этого значения, с (нет в журналах до 24.12.2026: постоянная) */
+  lagMinSec?: number;
+  /** Порог подстраивался под шум (нет в журналах до 24.12.2026: постоянный) */
+  noiseAdapt?: boolean;
   events: CoreEvent[];
   thresholdDb: number | null;
   calibs: CalibDecision[];
@@ -127,17 +130,6 @@ debugToggle.addEventListener('change', () => {
 });
 $('dizzy').hidden = localStorage.getItem(LS.dizzySeen) === '1';
 
-const refVol = $<HTMLInputElement>('refVol');
-refVol.value = localStorage.getItem(LS.vol) ?? String(CONFIG.referenceVolume);
-const syncVol = () => {
-  $('refVolVal').textContent = `${Math.round(Number(refVol.value) * 100)}%`;
-  localStorage.setItem(LS.vol, refVol.value);
-  player?.setVolume(Number(refVol.value));
-};
-refVol.addEventListener('input', syncVol);
-syncVol();
-
-
 // ---------- микрофон ----------
 $('btnPermit').addEventListener('click', async () => {
   $('permitError').hidden = true;
@@ -185,16 +177,17 @@ $('micSelect').addEventListener('change', (e) => openMic((e.target as HTMLSelect
 $('outSelect').addEventListener('change', (e) => audio?.setOutput((e.target as HTMLSelectElement).value).catch((err) => alert(String(err))));
 
 $('btnTry').addEventListener('click', () => {
-  if (!player || live) return;
+  if (!player || !beeper || live) return;
   if (player.playing) {
     player.stop();
+    beeper.cancel();
     $('btnTry').textContent = '▶ Послушать';
   } else {
     player.nextCycleLen = () => CONFIG.warmupCycleSec;
-    player.onCycle = () => {};
+    // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
+    player.onCycle = (c) => beeper!.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
     player.onFinished = () => {};
     player.lookaheadSec = 1.5;
-    player.setVolume(Number(refVol.value));
     player.start();
     $('btnTry').textContent = '■ Остановить';
   }
@@ -265,7 +258,7 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { toleranceSec: tolerance, lagSec: CONFIG.lagSec });
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { toleranceSec: tolerance, lagSec: CONFIG.lagSec, lagMinSec: CONFIG.lagMinSec }, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -288,13 +281,12 @@ class LiveSession {
     this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, lpHz: CONFIG.detectorLpHz, sections: CONFIG.hpSections, record: debug });
 
     p.stop();
+    this.b.cancel();
     p.lookaheadSec = 1.5;
     p.nextCycleLen = () => this.nextLen();
     p.onCycle = (c) => this.onCycle(c);
     p.onFinished = (endCtx) => (this.endRec = endCtx - this.zeroCtx);
-    p.setVolume(Number(refVol.value));
     p.start(a.ctx.currentTime + 0.4);
-    this.b.setVolume(CONFIG.beepVolume);
     this.startIntro();
     try {
       this.wakeLock = await navigator.wakeLock?.request('screen');
@@ -373,7 +365,7 @@ class LiveSession {
     this.log({ at: this.core.lastT, type: 'cycle', cycle });
     this.lastEnd = c.end - this.zeroCtx;
     if (m.item) this.scheduledMain.push({ item: m.item, start });
-    if (m.firstMain) playChime(this.a.ctx, c.start - 0.05, 0.25);
+    if (m.firstMain) playChime(this.a.ctx, c.start - 0.05);
   }
 
   private onLevel(i: number, rms: number) {
@@ -594,9 +586,11 @@ class LiveSession {
       lpHz: CONFIG.detectorLpHz,
       sections: CONFIG.hpSections,
       microphone: this.a.track?.label ?? '',
-      referenceVolume: Number(refVol.value),
+      referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
       lagSec: this.core.scorer.lagSec,
+      lagMinSec: this.core.scorer.lagMinSec ?? undefined,
+      noiseAdapt: this.core.noiseAdapt,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,

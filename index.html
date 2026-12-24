@@ -34,8 +34,8 @@
 
     <section id="setupBlock" class="locked">
       <div class="row">Длительность <span class="seg" id="durSeg"></span> <span class="muted">+ 1 мин разогрева</span></div>
-      <div class="row"><label>Громкость эталона <input type="range" id="refVol" min="0" max="1" step="0.01" /> <span id="refVolVal" class="mono"></span></label>
-        <button id="btnTry">▶ Послушать</button></div>
+      <div class="row">Громкость <button id="btnTry">▶ Послушать</button></div>
+      <p class="hint">Громкость регулируется только на компьютере (и на наушниках, если у них есть своя). Включите «Послушать» и настройте: прозвучат дыхание и сигнал сбоя, как на занятии.</p>
       <p id="dizzy" class="callout" hidden><strong>Перед первой сессией:</strong> если закружилась голова, остановитесь и дышите как обычно.</p>
       <p><button id="btnStart" class="primary big">Начать</button></p>
     </section>
@@ -45,7 +45,7 @@
       <div id="debugBlock" hidden>
         <div class="row">Резкость смены паузы <span class="seg" id="sharpSeg"></span></div>
         <div class="row">Допуск «в ритме» <span class="seg" id="tolSeg"></span></div>
-        <p class="hint">Допуск отсчитывается от ожидаемого момента: начало выдоха эталона + <span id="lagVal"></span> с (средняя задержка реакции и распознавания).</p>
+        <p class="hint">Допуск отсчитывается от ожидаемого момента: начало выдоха эталона + <span id="lagVal"></span> с (задержка реакции и распознавания; на занятии уменьшается, если вы стабильно точнее).</p>
         <p class="hint">В режиме отладки сессия записывает звук микрофона; после сессии можно скачать запись и журнал.</p>
         <h3>Режим повтора</h3>
         <p class="hint">Выберите WAV и JSON одной сессии: запись пройдёт через распознавание и оценку без живого дыхания.</p>

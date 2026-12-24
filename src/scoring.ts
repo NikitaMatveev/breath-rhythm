@@ -26,6 +26,8 @@ export interface CycleResult {
   exhaleAt: number | null;
   decidedAt: number;
   scored: boolean;
+  /** Задержка, от которой считали отклонение; есть, только если она подстраивается */
+  lagSec?: number;
 }
 
 export interface ScorerOptions {
@@ -33,6 +35,8 @@ export interface ScorerOptions {
   toleranceSec?: number;
   /** Постоянная задержка распознанного выдоха, с: ожидаемый момент = начало выдоха эталона + lagSec */
   lagSec?: number;
+  /** Задержка подстраивается под человека в пределах lagMinSec…lagSec. Не задано — постоянная (старые журналы) */
+  lagMinSec?: number;
   /** Сколько ждать подтверждения выдоха после границы, прежде чем решить «не расслышан» */
   finalizeDelaySec?: number;
   promptAfter?: number;
@@ -41,7 +45,13 @@ export interface ScorerOptions {
 export class Scorer {
   readonly windowSec: number;
   readonly toleranceSec: number;
+  /** Начальная и наибольшая задержка */
   readonly lagSec: number;
+  readonly lagMinSec: number | null;
+  /** Задержка сейчас */
+  currentLagSec: number;
+  /** Реакция (выдох − выдох эталона) в последних циклах «в ритме» подряд, с */
+  private reactions: number[] = [];
   readonly finalizeDelaySec: number;
   readonly promptAfter: number;
   /** Отсортированы по началу выдоха */
@@ -62,6 +72,8 @@ export class Scorer {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
     this.toleranceSec = o.toleranceSec ?? CONFIG.toleranceSec;
     this.lagSec = o.lagSec ?? CONFIG.lagSec;
+    this.lagMinSec = o.lagMinSec ?? null;
+    this.currentLagSec = this.lagSec;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
   }
@@ -89,7 +101,7 @@ export class Scorer {
     if (this.results.has(best.id)) return null;
     const dev = start - this.target(best);
     const outcome: Outcome = Math.abs(dev) <= this.toleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
-    return this.decide({
+    const r = this.decide({
       cycleId: best.id,
       outcome,
       deviation: dev,
@@ -97,7 +109,24 @@ export class Scorer {
       exhaleAt: start,
       decidedAt: now,
       scored: best.scored,
+      ...(this.lagMinSec === null ? {} : { lagSec: this.currentLagSec }),
     });
+    this.adaptLag(r, start - best.exhaleStart);
+    return r;
+  }
+
+  /** Несколько раз подряд «в ритме» — ожидаемый момент сдвигается к обычной реакции человека. Сбой начинает счёт заново. */
+  private adaptLag(r: CycleResult, reaction: number) {
+    if (this.lagMinSec === null || !r.scored) return;
+    if (r.outcome !== 'ok') {
+      this.reactions = [];
+      return;
+    }
+    this.reactions.push(reaction);
+    if (this.reactions.length > CONFIG.lagAdaptAfter) this.reactions.shift();
+    if (this.reactions.length < CONFIG.lagAdaptAfter) return;
+    const median = [...this.reactions].sort((a, b) => a - b)[Math.floor(this.reactions.length / 2)];
+    this.currentLagSec = Math.min(this.lagSec, Math.max(this.lagMinSec, median));
   }
 
   /** Время идёт: закрывает циклы, к которым выдох уже не может относиться → «не расслышан». */
@@ -112,7 +141,7 @@ export class Scorer {
 
   /** Ожидаемый момент начала выдоха человека. */
   private target(c: ScoreCycle) {
-    return c.exhaleStart + this.lagSec;
+    return c.exhaleStart + this.currentLagSec;
   }
 
   /** После этой точки любой выдох ближе к следующему циклу, чем к этому. */

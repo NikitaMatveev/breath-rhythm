@@ -7,7 +7,6 @@ import { store, type SessionJournal } from './store';
 import { BreathPlayer, playChime } from './synth';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const VOL_KEY = 'br.referenceVolume';
 
 let engine: AudioEngine | null = null;
 let breath: BreathPlayer | null = null;
@@ -46,17 +45,6 @@ $('micDist').textContent = CONFIG.micDistanceCm;
   label.textContent = '+ 1 мин разогрева';
   $('durations').append('Основная часть ', seg, label);
 }
-
-// ---------- громкость ----------
-const refVol = $<HTMLInputElement>('refVol');
-refVol.value = localStorage.getItem(VOL_KEY) ?? String(CONFIG.referenceVolume);
-const syncVol = () => {
-  $('refVolVal').textContent = `${Math.round(Number(refVol.value) * 100)}%`;
-  localStorage.setItem(VOL_KEY, refVol.value);
-  breath?.setVolume(Number(refVol.value));
-};
-refVol.addEventListener('input', syncVol);
-syncVol();
 
 // ---------- микрофон ----------
 $('btnPermit').addEventListener('click', async () => {
@@ -105,7 +93,6 @@ $('btnTry').addEventListener('click', () => {
     $('btnTry').textContent = '▶ Послушать эталон';
   } else {
     breath.nextCycleLen = () => CONFIG.warmupCycleSec;
-    breath.setVolume(Number(refVol.value));
     breath.start();
     $('btnTry').textContent = '■ Остановить';
   }
@@ -149,7 +136,6 @@ $('btnStart').addEventListener('click', async () => {
   breath.nextCycleLen = () => plan[i++]?.lengthSec ?? null;
   breath.onCycle = () => {};
   breath.onFinished = () => {};
-  breath.setVolume(Number(refVol.value));
   breath.start(sessionStartCtx);
   const firstMain = plan.find((c) => c.phase === 'main');
   if (firstMain) playChime(engine.ctx, sessionStartCtx + firstMain.start - 0.05);
@@ -184,7 +170,7 @@ async function finish(early: boolean, note = '') {
     sessionOffsetSec: round3(r.offset),
     cycles,
     microphone: track?.label ?? '',
-    referenceVolume: Number(refVol.value),
+    referenceVolume: CONFIG.referenceVolume,
     stoppedEarly: early,
     config: CONFIG,
   };

@@ -269,29 +269,10 @@ const syncCycle = () => ($('cycleVal').textContent = `${Number(cycleSlider.value
 cycleSlider.addEventListener('input', syncCycle);
 syncCycle();
 
-const refVol = $<HTMLInputElement>('refVol');
-refVol.value = String(CONFIG.referenceVolume);
-const syncRefVol = () => {
-  $('refVolVal').textContent = `${Math.round(Number(refVol.value) * 100)}%`;
-  breath?.setVolume(Number(refVol.value));
-};
-refVol.addEventListener('input', syncRefVol);
-syncRefVol();
-
-const beepVol = $<HTMLInputElement>('beepVol');
-beepVol.value = String(CONFIG.beepVolume);
-const syncBeepVol = () => {
-  $('beepVolVal').textContent = `${Math.round(Number(beepVol.value) * 100)}%`;
-  beeper?.setVolume(Number(beepVol.value));
-};
-beepVol.addEventListener('input', syncBeepVol);
-syncBeepVol();
-
 $('btnRef').addEventListener('click', () => {
   if (!breath || leak) return;
   if (breath.playing) stopRef();
   else {
-    breath.setVolume(Number(refVol.value));
     breath.start();
     $('btnRef').textContent = '■ Остановить эталон';
   }
@@ -307,7 +288,6 @@ function stopRef() {
 $('btnBeep').addEventListener('click', () => {
   if (!beeper || !engine) return;
   const at = engine.ctx.currentTime + 0.02;
-  beeper.setVolume(Number(beepVol.value));
   beeper.play(at);
   beepMarks.push(at);
 });
@@ -356,8 +336,6 @@ function startLeakPlayback() {
     beeper!.play(at);
     beepMarks.push(at);
   };
-  breath.setVolume(Number(refVol.value));
-  beeper.setVolume(Number(beepVol.value));
   breath.start(startAt);
   $('btnRef').textContent = '■ Остановить эталон';
   // остановить эталон ровно после N циклов
@@ -396,8 +374,8 @@ function finishLeak() {
   leakResult = {
     pass,
     thresholdDb,
-    referenceVolume: Number(refVol.value),
-    beepVolume: Number(beepVol.value),
+    referenceVolume: CONFIG.referenceVolume,
+    beepVolume: CONFIG.beepVolume,
     cycleSec: Number(cycleSlider.value),
     baselineP95Db: round(base.p95),
     playP95Db: round(play.p95),

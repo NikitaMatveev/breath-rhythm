@@ -34,8 +34,15 @@ export class SessionCore {
   detections: { start: number; confirmed: number }[] = [];
   calibs: CalibDecision[] = [];
   paused = false;
+  private base: Calibration | null = null;
 
-  constructor(readonly hop: number, readonly sampleRate: number, scoring: ScorerOptions = {}) {
+  /** noiseAdapt — порог следует за шумом во время занятия (в старых журналах — нет) */
+  constructor(
+    readonly hop: number,
+    readonly sampleRate: number,
+    scoring: ScorerOptions = {},
+    readonly noiseAdapt = false,
+  ) {
     this.scorer = new Scorer(scoring);
   }
 
@@ -46,6 +53,7 @@ export class SessionCore {
     this.db.push(db);
     this.lastT = t;
     if (this.detector && !this.paused) {
+      this.adaptThreshold(i);
       const ev = this.detector.push(t, db);
       if (ev) {
         this.detections.push(ev);
@@ -53,6 +61,26 @@ export class SessionCore {
       }
     }
     this.scorer.advance(t);
+  }
+
+  /**
+   * Стало шумнее, чем на разогреве, — порог поднимается по той же формуле, стихло — возвращается.
+   * Ниже порога разогрева не опускается (иначе вдохи и утечка эталона сошли бы за выдох), а при зазоре
+   * меньше calibMinMarginDb больше не растёт: там выдох от шума не отличить, сработает «Стало шумно».
+   */
+  private adaptThreshold(i: number) {
+    if (!this.noiseAdapt || !this.base || !this.detector) return;
+    if (i % Math.round((CONFIG.noiseAdaptEverySec * this.sampleRate) / this.hop) !== 0) return;
+    const { noiseDb, exhaleDb } = this.base;
+    const now = Math.min(exhaleDb - CONFIG.calibMinMarginDb, Math.max(noiseDb, this.recentNoiseDb()));
+    this.thresholdDb = now + CONFIG.thresholdFraction * (exhaleDb - now);
+    this.detector.thresholdDb = this.thresholdDb;
+  }
+
+  /** Фон за последние noisyWindowSec */
+  private recentNoiseDb() {
+    const n = Math.round((CONFIG.noisyWindowSec * this.sampleRate) / this.hop);
+    return percentile(this.db.slice(-n), CONFIG.calibNoisePercentile);
   }
 
   /**
@@ -72,8 +100,7 @@ export class SessionCore {
    */
   isNoisy(): boolean {
     if (this.thresholdDb === null) return false;
-    const n = Math.round((CONFIG.noisyWindowSec * this.sampleRate) / this.hop);
-    return percentile(this.db.slice(-n), CONFIG.calibNoisePercentile) >= this.thresholdDb;
+    return this.recentNoiseDb() >= this.thresholdDb;
   }
 
   apply(e: CoreEvent): CalibDecision | void {
@@ -90,6 +117,7 @@ export class SessionCore {
         const d: CalibDecision = { ok, calib, exhales, from: e.from, to };
         this.calibs.push(d);
         if (ok) {
+          this.base = calib;
           this.thresholdDb = calib.thresholdDb;
           this.detector = new ExhaleDetector(calib.thresholdDb);
         }
@@ -121,13 +149,14 @@ export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Arr
 /**
  * Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок.
  * Допуск и задержка — из журнала; в старых журналах их нет: тогда ±1 с и без задержки, как было. Нет lpHz — среза ВЧ не было.
+ * Нет lagMinSec и noiseAdapt — задержка и порог во время занятия не менялись.
  */
 export function replay(
-  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number },
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean },
   samples: Float32Array,
   sampleRate: number,
 ): SessionCore {
-  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0 });
+  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec }, j.noiseAdapt ?? false);
   const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections, j.lpHz ?? 0);
   let e = 0;
   const ev = j.events;
