@@ -199,3 +199,46 @@ describe('задержка подстраивается под реакцию', 
     expect(s.results.get(0)).not.toHaveProperty('lagSec');
   });
 });
+
+describe('допуск подстраивается под точность', () => {
+  const mk = () => {
+    const s = new Scorer({ windowSec: 4, toleranceSteps: [0.5, 0.3, 0.2, 0.1], lagSec: 0.3 });
+    cycles(20).forEach((c) => s.addCycle(c));
+    return s;
+  };
+  /** Выдох в цикле i с ошибкой e от обычного момента */
+  const at = (s: Scorer, i: number, e: number) => ex(s, i * 10 + 4.3 + e)!;
+
+  it('начинает с 0,5; каждые 4 точных подряд — следующий шаг, до 0,1', () => {
+    const s = mk();
+    [0, 1, 2].forEach((i) => at(s, i, 0.05));
+    expect(s.currentToleranceSec).toBe(0.5);
+    at(s, 3, 0.05);
+    expect(s.currentToleranceSec).toBe(0.3);
+    for (let i = 4; i < 12; i++) at(s, i, 0.05);
+    expect(s.currentToleranceSec).toBe(0.1);
+    // один допуск в обе стороны
+    expect(at(s, 12, 0.15).outcome).toBe('late');
+    expect(at(s, 13, -0.15).outcome).toBe('early');
+  });
+
+  it('в ритме, но неточно — не сужается', () => {
+    const s = mk();
+    for (let i = 0; i < 10; i++) at(s, i, i % 2 ? 0.4 : -0.1);
+    expect(s.currentToleranceSec).toBe(0.5);
+  });
+
+  it('один сбой не расширяет, два подряд — на шаг назад, не шире 0,5', () => {
+    const s = mk();
+    for (let i = 0; i < 8; i++) at(s, i, 0);
+    expect(s.currentToleranceSec).toBe(0.2);
+    at(s, 8, 1);
+    at(s, 9, 0);
+    at(s, 10, 1);
+    expect(s.currentToleranceSec).toBe(0.2);
+    at(s, 11, 1);
+    expect(s.currentToleranceSec).toBe(0.3);
+    [12, 13, 14, 15].forEach((i) => at(s, i, 1));
+    expect(s.currentToleranceSec).toBe(0.5);
+  });
+});

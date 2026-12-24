@@ -16,7 +16,8 @@ const LS = {
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
-  tol: 'br.toleranceSec',
+  // новый ключ: раньше выбранный допуск действовал и вне отладки, теперь по умолчанию автоматический
+  tol: 'br.toleranceFixed',
   dizzySeen: 'br.dizzySeen',
 };
 
@@ -38,6 +39,8 @@ export interface Journal {
   referenceVolume: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
+  /** Допуск подстраивался по этим шагам (нет поля: постоянный) */
+  toleranceSteps?: number[];
   /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
   lagSec: number;
   /** Задержка подстраивалась под человека до этого значения, с (нет в журналах до 24.12.2026: постоянная) */
@@ -64,7 +67,8 @@ let minutes = Number(localStorage.getItem(LS.minutes)) || CONFIG.sessionMinutes[
 let sharp: SharpKey = (localStorage.getItem(LS.sharp) as SharpKey) || 'low';
 let debug = localStorage.getItem(LS.debug) === '1';
 const savedTol = Number(localStorage.getItem(LS.tol));
-let tolerance: number = (CONFIG.toleranceOptions as readonly number[]).includes(savedTol) ? savedTol : CONFIG.toleranceSec;
+/** null — автоматический; постоянный действует только в режиме отладки */
+let fixedTolerance: number | null = (CONFIG.toleranceOptions as readonly number[]).includes(savedTol) ? savedTol : null;
 let live: LiveSession | null = null;
 let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
 
@@ -79,7 +83,6 @@ let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
   w.hidden = !mobile && chrome;
 }
 $('micDist').textContent = CONFIG.micDistanceCm;
-$('lagVal').textContent = fmtNum(CONFIG.lagSec);
 
 // ---------- настройки на старте ----------
 function seg(el: HTMLElement, items: { key: string; label: string }[], cur: string, onPick: (k: string) => void) {
@@ -113,10 +116,10 @@ seg(
 );
 seg(
   $('tolSeg'),
-  CONFIG.toleranceOptions.map((v) => ({ key: String(v), label: `±${fmtNum(v)} с` })),
-  String(tolerance),
+  [{ key: 'auto', label: 'Сам' }, ...CONFIG.toleranceOptions.map((v) => ({ key: String(v), label: `${fmtNum(v)} с` }))],
+  fixedTolerance === null ? 'auto' : String(fixedTolerance),
   (k) => {
-    tolerance = Number(k);
+    fixedTolerance = k === 'auto' ? null : Number(k);
     localStorage.setItem(LS.tol, k);
   },
 );
@@ -258,7 +261,8 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { toleranceSec: tolerance, lagSec: CONFIG.lagSec, lagMinSec: CONFIG.lagMinSec }, true);
+    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps };
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: CONFIG.lagSec, lagMinSec: CONFIG.lagMinSec }, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -588,6 +592,7 @@ class LiveSession {
       microphone: this.a.track?.label ?? '',
       referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
+      toleranceSteps: this.core.scorer.toleranceSteps ? [...this.core.scorer.toleranceSteps] : undefined,
       lagSec: this.core.scorer.lagSec,
       lagMinSec: this.core.scorer.lagMinSec ?? undefined,
       noiseAdapt: this.core.noiseAdapt,
@@ -683,6 +688,10 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumNotHeard').textContent = String(s.notHeard);
   $('sumEarly').textContent = String(s.early);
   $('sumLate').textContent = String(s.late);
+  const sc = core.scorer;
+  $('sumTol').textContent = sc.toleranceSteps
+    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.`
+    : `Допуск: ${fmtNum(sc.toleranceSec)} с.`;
   $('sumWarn').hidden = !s.unreliable;
   // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.
   const everyCycle = main.length > 0 && main.every((c) => c.tempoChange);

@@ -28,11 +28,15 @@ export interface CycleResult {
   scored: boolean;
   /** Задержка, от которой считали отклонение; есть, только если она подстраивается */
   lagSec?: number;
+  /** Допуск в этом цикле, ± с; есть, только если он подстраивается */
+  toleranceSec?: number;
 }
 
 export interface ScorerOptions {
   windowSec?: number;
   toleranceSec?: number;
+  /** Допуск подстраивается по этим шагам, от широкого к узкому; начинаем с первого. Не задано — постоянный toleranceSec */
+  toleranceSteps?: readonly number[];
   /** Постоянная задержка распознанного выдоха, с: ожидаемый момент = начало выдоха эталона + lagSec */
   lagSec?: number;
   /** Задержка подстраивается под человека в пределах lagMinSec…lagSec. Не задано — постоянная (старые журналы) */
@@ -44,7 +48,13 @@ export interface ScorerOptions {
 
 export class Scorer {
   readonly windowSec: number;
+  /** Начальный допуск */
   readonly toleranceSec: number;
+  readonly toleranceSteps: readonly number[] | null;
+  private step = 0;
+  /** Реакция в выдохах «в ритме» подряд на этом шаге допуска, с */
+  private streak: number[] = [];
+  private failRun = 0;
   /** Начальная и наибольшая задержка */
   readonly lagSec: number;
   readonly lagMinSec: number | null;
@@ -70,12 +80,18 @@ export class Scorer {
 
   constructor(o: ScorerOptions = {}) {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
-    this.toleranceSec = o.toleranceSec ?? CONFIG.toleranceSec;
+    this.toleranceSteps = o.toleranceSteps ?? null;
+    this.toleranceSec = this.toleranceSteps?.[0] ?? o.toleranceSec ?? CONFIG.toleranceSec;
     this.lagSec = o.lagSec ?? CONFIG.lagSec;
     this.lagMinSec = o.lagMinSec ?? null;
     this.currentLagSec = this.lagSec;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
+  }
+
+  /** Допуск сейчас */
+  get currentToleranceSec() {
+    return this.toleranceSteps?.[this.step] ?? this.toleranceSec;
   }
 
   addCycle(c: ScoreCycle) {
@@ -100,7 +116,7 @@ export class Scorer {
     // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
     if (this.results.has(best.id)) return null;
     const dev = start - this.target(best);
-    const outcome: Outcome = Math.abs(dev) <= this.toleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
+    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
     const r = this.decide({
       cycleId: best.id,
       outcome,
@@ -110,8 +126,10 @@ export class Scorer {
       decidedAt: now,
       scored: best.scored,
       ...(this.lagMinSec === null ? {} : { lagSec: this.currentLagSec }),
+      ...(this.toleranceSteps ? { toleranceSec: this.currentToleranceSec } : {}),
     });
     this.adaptLag(r, start - best.exhaleStart);
+    this.adaptTolerance(r, start - best.exhaleStart);
     return r;
   }
 
@@ -127,6 +145,28 @@ export class Scorer {
     if (this.reactions.length < CONFIG.lagAdaptAfter) return;
     const median = [...this.reactions].sort((a, b) => a - b)[Math.floor(this.reactions.length / 2)];
     this.currentLagSec = Math.min(this.lagSec, Math.max(this.lagMinSec, median));
+  }
+
+  /** Несколько точных выдохов подряд — допуск уже; сбои подряд — шире. Нерасслышанные циклы ничего не меняют. */
+  private adaptTolerance(r: CycleResult, reaction: number) {
+    if (!this.toleranceSteps || !r.scored) return;
+    if (r.outcome !== 'ok') {
+      this.streak = [];
+      if (++this.failRun >= CONFIG.toleranceLoosenAfter) {
+        this.failRun = 0;
+        this.step = Math.max(0, this.step - 1);
+      }
+      return;
+    }
+    this.failRun = 0;
+    this.streak.push(reaction);
+    if (this.streak.length > CONFIG.toleranceTightenAfter) this.streak.shift();
+    const next = this.toleranceSteps[this.step + 1];
+    if (next === undefined || this.streak.length < CONFIG.toleranceTightenAfter) return;
+    if (this.streak.every((x) => Math.abs(x - this.currentLagSec) <= next)) {
+      this.step++;
+      this.streak = [];
+    }
   }
 
   /** Время идёт: закрывает циклы, к которым выдох уже не может относиться → «не расслышан». */

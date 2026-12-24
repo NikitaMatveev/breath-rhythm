@@ -45,7 +45,7 @@
       <div id="debugBlock" hidden>
         <div class="row">Резкость смены паузы <span class="seg" id="sharpSeg"></span></div>
         <div class="row">Допуск «в ритме» <span class="seg" id="tolSeg"></span></div>
-        <p class="hint">Допуск отсчитывается от ожидаемого момента: начало выдоха эталона + <span id="lagVal"></span> с (задержка реакции и распознавания; на занятии уменьшается, если вы стабильно точнее).</p>
+        <p class="hint">Допуск — на сколько можно ошибиться, одинаково для «поспешил» и «опоздал». «Сам» — начинает с 0,5 с и сужается, когда вы дышите точно. Время на реакцию программа учитывает сама.</p>
         <p class="hint">В режиме отладки сессия записывает звук микрофона; после сессии можно скачать запись и журнал.</p>
         <h3>Режим повтора</h3>
         <p class="hint">Выберите WAV и JSON одной сессии: запись пройдёт через распознавание и оценку без живого дыхания.</p>
@@ -85,6 +85,7 @@
         <div><span id="sumEarly" class="mid"></span><span class="muted">поспешил</span></div>
         <div><span id="sumLate" class="mid"></span><span class="muted">опоздал</span></div>
       </div>
+      <p id="sumTol" class="hint"></p>
       <p id="sumWarn" class="callout warn" hidden>Не расслышано больше 20% циклов — результат неточный. Проверьте, что микрофон у рта.</p>
       <div id="chart"></div>
       <p id="replayMatch" class="callout" hidden></p>

@@ -26,7 +26,7 @@ function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateA
 
   if (opts.noiseFrom !== undefined) for (let i = Math.floor(opts.noiseFrom * sr); i < x.length; i++) x[i] += (opts.noiseAmp ?? 0.02) * rnd();
 
-  const core = opts.adapt ? new SessionCore(hop, sr, { lagMinSec: CONFIG.lagMinSec }, true) : new SessionCore(hop, sr);
+  const core = opts.adapt ? new SessionCore(hop, sr, { lagMinSec: CONFIG.lagMinSec, toleranceSteps: CONFIG.toleranceSteps }, true) : new SessionCore(hop, sr);
   const events: CoreEvent[] = [];
   const log = (e: CoreEvent) => {
     events.push(e);
@@ -84,7 +84,7 @@ describe('режим повтора даёт тот же итог', () => {
     it(name, () => {
       const live = simulate(77, opts);
       const sc = live.core.scorer;
-      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { lagMinSec: CONFIG.lagMinSec, noiseAdapt: true } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
+      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { lagMinSec: CONFIG.lagMinSec, noiseAdapt: true, toleranceSteps: [...CONFIG.toleranceSteps] } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
       const rep = replay(j, live.wav, live.sr);
       const res = (c: SessionCore) => c.scorer.cycles.map((x) => c.scorer.results.get(x.id));
       expect(rep.thresholdDb).toBe(live.core.thresholdDb);
