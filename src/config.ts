@@ -111,9 +111,11 @@ export const CONFIG = {
    * Автоматический допуск: начинаем с первого шага; toleranceTightenAfter точных выдохов подряд — следующий шаг,
    * toleranceLoosenAfter сбоев подряд — обратно.
    */
-  toleranceSteps: [0.5, 0.3, 0.2, 0.1],
+  toleranceSteps: [0.5, 0.3, 0.2, 0.1, 0.05],
   toleranceTightenAfter: 4,
   toleranceLoosenAfter: 2,
+  /** Попыток на каждый шаг за сессию: столько раз сорвался — шаг закрыт. Не действует, если на нём было toleranceTightenAfter «в ритме» подряд */
+  toleranceTries: 2,
   /** Постоянный допуск вместо автоматического, выбирается в режиме отладки, ± с */
   toleranceOptions: [1, 0.7, 0.5, 0.4, 0.3, 0.2, 0.1],
   /**
@@ -124,9 +126,11 @@ export const CONFIG = {
   lagSec: 0.3,
   /**
    * Подстройка задержки под реакцию человека: сессия начинается с lagSec; после lagAdaptAfter выдохов
-   * «в ритме» подряд задержка = их медиана, но не меньше lagMinSec и не больше lagSec.
+   * «в ритме» подряд задержка = медиана последних lagWindow из них, но не меньше lagMinSec и не больше lagMaxSec.
    */
   lagMinSec: 0.1,
+  lagMaxSec: 0.4,
+  lagWindow: 9,
   lagAdaptAfter: 3,
   /** Подстройка порога под шум во время занятия: как часто пересчитывать фон, с (окно — noisyWindowSec) */
   noiseAdaptEverySec: 1,

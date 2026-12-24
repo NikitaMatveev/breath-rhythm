@@ -242,3 +242,47 @@ describe('допуск подстраивается под точность', ()
     expect(s.currentToleranceSec).toBe(0.5);
   });
 });
+
+describe('две попытки на каждый допуск', () => {
+  const mk = (n = 60) => {
+    const s = new Scorer({ windowSec: 4, toleranceSteps: [0.5, 0.3, 0.2], toleranceTries: 2, lagSec: 0.3 });
+    cycles(n).forEach((c) => s.addCycle(c));
+    let i = 0;
+    /** Подряд выдохи с такими ошибками */
+    const go = (...errs: number[]) => errs.forEach((e) => ex(s, i++ * 10 + 4.3 + e));
+    return { s, go };
+  };
+  const exact = [0, 0, 0, 0], fail = [1, 1];
+
+  it('дважды сорвался, ни разу не удержавшись, — допуск закрыт до конца сессии', () => {
+    const { s, go } = mk();
+    go(...exact, 0, ...fail, ...exact);
+    expect(s.currentToleranceSec).toBe(0.3); // вторая попытка
+    expect(s.closedToleranceSec).toBeNull();
+    go(...fail);
+    expect(s.closedToleranceSec).toBe(0.3);
+    go(...exact, ...exact);
+    expect(s.currentToleranceSec).toBe(0.5);
+  });
+
+  it('хоть раз 4 «в ритме» подряд — правило не действует', () => {
+    const { s, go } = mk();
+    // на 0,3 удержался (4 подряд, но для 0,2 неточно), потом сорвался трижды
+    go(...exact, 0.25, -0.25, 0.25, -0.25);
+    for (let k = 0; k < 3; k++) {
+      go(...fail);
+      expect(s.currentToleranceSec).toBe(0.5);
+      go(...exact);
+      expect(s.currentToleranceSec).toBe(0.3);
+    }
+    expect(s.closedToleranceSec).toBeNull();
+  });
+
+  it('попытки считаются отдельно для каждого допуска', () => {
+    const { s, go } = mk();
+    go(...exact, ...exact, ...fail, ...exact, ...fail); // дважды сорвался с 0,2
+    expect(s.closedToleranceSec).toBe(0.2);
+    go(...exact, ...exact);
+    expect(s.currentToleranceSec).toBe(0.3);
+  });
+});

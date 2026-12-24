@@ -5,6 +5,9 @@ import { planSession } from '../src/sequence';
 import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
+/** Подстройка допуска и задержки, как на занятии */
+const extra = { toleranceSteps: [...CONFIG.toleranceSteps], toleranceTries: CONFIG.toleranceTries, lagMaxSec: CONFIG.lagMaxSec, lagWindow: CONFIG.lagWindow };
+
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
 function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number; noiseAmp?: number; adapt?: boolean }) {
   const sr = 16000;
@@ -26,7 +29,7 @@ function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateA
 
   if (opts.noiseFrom !== undefined) for (let i = Math.floor(opts.noiseFrom * sr); i < x.length; i++) x[i] += (opts.noiseAmp ?? 0.02) * rnd();
 
-  const core = opts.adapt ? new SessionCore(hop, sr, { lagMinSec: CONFIG.lagMinSec, toleranceSteps: CONFIG.toleranceSteps }, true) : new SessionCore(hop, sr);
+  const core = opts.adapt ? new SessionCore(hop, sr, { lagMinSec: CONFIG.lagMinSec, ...extra }, true) : new SessionCore(hop, sr);
   const events: CoreEvent[] = [];
   const log = (e: CoreEvent) => {
     events.push(e);
@@ -84,7 +87,7 @@ describe('режим повтора даёт тот же итог', () => {
     it(name, () => {
       const live = simulate(77, opts);
       const sc = live.core.scorer;
-      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { lagMinSec: CONFIG.lagMinSec, noiseAdapt: true, toleranceSteps: [...CONFIG.toleranceSteps] } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
+      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { lagMinSec: CONFIG.lagMinSec, noiseAdapt: true, ...extra } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
       const rep = replay(j, live.wav, live.sr);
       const res = (c: SessionCore) => c.scorer.cycles.map((x) => c.scorer.results.get(x.id));
       expect(rep.thresholdDb).toBe(live.core.thresholdDb);

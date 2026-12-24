@@ -41,6 +41,12 @@ export interface ScorerOptions {
   lagSec?: number;
   /** Задержка подстраивается под человека в пределах lagMinSec…lagSec. Не задано — постоянная (старые журналы) */
   lagMinSec?: number;
+  /** Верхний предел подстройки; не задано — lagSec */
+  lagMaxSec?: number;
+  /** По скольким последним выдохам считать медиану; не задано — lagAdaptAfter */
+  lagWindow?: number;
+  /** Попыток на шаг допуска за сессию; не задано — без ограничения */
+  toleranceTries?: number;
   /** Сколько ждать подтверждения выдоха после границы, прежде чем решить «не расслышан» */
   finalizeDelaySec?: number;
   promptAfter?: number;
@@ -55,9 +61,15 @@ export class Scorer {
   /** Реакция в выдохах «в ритме» подряд на этом шаге допуска, с */
   private streak: number[] = [];
   private failRun = 0;
-  /** Начальная и наибольшая задержка */
+  /** По шагам допуска: сколько раз сорвался и удержался ли хоть раз (toleranceTightenAfter «в ритме» подряд) */
+  private drops: number[] = [];
+  private held: boolean[] = [];
+  /** Начальная задержка */
   readonly lagSec: number;
   readonly lagMinSec: number | null;
+  readonly lagMaxSec: number;
+  readonly lagWindow: number;
+  readonly toleranceTries: number;
   /** Задержка сейчас */
   currentLagSec: number;
   /** Реакция (выдох − выдох эталона) в последних циклах «в ритме» подряд, с */
@@ -84,6 +96,9 @@ export class Scorer {
     this.toleranceSec = this.toleranceSteps?.[0] ?? o.toleranceSec ?? CONFIG.toleranceSec;
     this.lagSec = o.lagSec ?? CONFIG.lagSec;
     this.lagMinSec = o.lagMinSec ?? null;
+    this.lagMaxSec = o.lagMaxSec ?? this.lagSec;
+    this.lagWindow = o.lagWindow ?? CONFIG.lagAdaptAfter;
+    this.toleranceTries = o.toleranceTries ?? Infinity;
     this.currentLagSec = this.lagSec;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
@@ -92,6 +107,16 @@ export class Scorer {
   /** Допуск сейчас */
   get currentToleranceSec() {
     return this.toleranceSteps?.[this.step] ?? this.toleranceSec;
+  }
+
+  /** Шаг закрыт до конца сессии: попытки кончились, а удержаться ни разу не вышло. */
+  private closed(step: number) {
+    return !this.held[step] && (this.drops[step] ?? 0) >= this.toleranceTries;
+  }
+
+  /** Допуск, на который больше не пускают в этой сессии, или null */
+  get closedToleranceSec(): number | null {
+    return this.toleranceSteps?.find((_, i) => this.closed(i)) ?? null;
   }
 
   addCycle(c: ScoreCycle) {
@@ -141,10 +166,10 @@ export class Scorer {
       return;
     }
     this.reactions.push(reaction);
-    if (this.reactions.length > CONFIG.lagAdaptAfter) this.reactions.shift();
+    if (this.reactions.length > this.lagWindow) this.reactions.shift();
     if (this.reactions.length < CONFIG.lagAdaptAfter) return;
     const median = [...this.reactions].sort((a, b) => a - b)[Math.floor(this.reactions.length / 2)];
-    this.currentLagSec = Math.min(this.lagSec, Math.max(this.lagMinSec, median));
+    this.currentLagSec = Math.min(this.lagMaxSec, Math.max(this.lagMinSec, median));
   }
 
   /** Несколько точных выдохов подряд — допуск уже; сбои подряд — шире. Нерасслышанные циклы ничего не меняют. */
@@ -154,15 +179,20 @@ export class Scorer {
       this.streak = [];
       if (++this.failRun >= CONFIG.toleranceLoosenAfter) {
         this.failRun = 0;
-        this.step = Math.max(0, this.step - 1);
+        if (this.step > 0) {
+          this.drops[this.step] = (this.drops[this.step] ?? 0) + 1;
+          this.step--;
+        }
       }
       return;
     }
     this.failRun = 0;
     this.streak.push(reaction);
     if (this.streak.length > CONFIG.toleranceTightenAfter) this.streak.shift();
+    if (this.streak.length < CONFIG.toleranceTightenAfter) return;
+    this.held[this.step] = true;
     const next = this.toleranceSteps[this.step + 1];
-    if (next === undefined || this.streak.length < CONFIG.toleranceTightenAfter) return;
+    if (next === undefined || this.closed(this.step + 1)) return;
     if (this.streak.every((x) => Math.abs(x - this.currentLagSec) <= next)) {
       this.step++;
       this.streak = [];

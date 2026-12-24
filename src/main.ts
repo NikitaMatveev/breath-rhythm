@@ -369,7 +369,12 @@ function finishLeak() {
   if (!leak) return;
   const base = stats(leak.baseline);
   const play = stats(leak.play);
-  const pass = leak.falseExhales.length === 0;
+  // Разогрев считает «слышно» всё, что на calibMinMarginDb громче фона. Порога мало: без замеров он условный (−50 дБ)
+  // и выше настоящих выдохов, поэтому тест проходил, а на занятии эталон засчитывался за дыхание.
+  const rise = calibrateValues([...leak.baseline, ...leak.play]).marginDb;
+  const quiet = rise < CONFIG.calibMinMarginDb;
+  const measured = calibFromMeasures() !== null || thresholdManual;
+  const pass = leak.falseExhales.length === 0 && quiet;
   const margin = thresholdDb - play.max;
   leakResult = {
     pass,
@@ -381,12 +386,16 @@ function finishLeak() {
     playP95Db: round(play.p95),
     playMaxDb: round(play.max),
     leakageDb: round(play.p95 - base.p95),
+    warmupMarginDb: round(rise),
+    thresholdMeasured: measured,
     marginToThresholdDb: round(margin),
     thresholdCrossings: leak.crossings,
     falseExhalesAtSec: leak.falseExhales.map(round),
   };
   const rows: [string, string, boolean | null][] = [
-    ['Ложных выдохов', String(leak.falseExhales.length), pass],
+    ['Ложных выдохов', String(leak.falseExhales.length), leak.falseExhales.length === 0],
+    ['Эталон громче фона, как считает разогрев', `${rise.toFixed(1)} дБ (нужно < ${CONFIG.calibMinMarginDb})`, quiet],
+    ['Порог', measured ? `${fmt(thresholdDb)} — по замерам` : `${fmt(thresholdDb)} — условный: сделайте три замера выше`, measured ? null : false],
     ['Пересечений порога (любых)', String(leak.crossings), leak.crossings === 0 ? true : null],
     ['Фон в тишине (95%)', fmt(base.p95), null],
     ['Фон при эталоне (95%)', fmt(play.p95), null],

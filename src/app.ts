@@ -41,6 +41,11 @@ export interface Journal {
   toleranceSec: number;
   /** Допуск подстраивался по этим шагам (нет поля: постоянный) */
   toleranceSteps?: number[];
+  /** Попыток на шаг допуска (нет поля: без ограничения) */
+  toleranceTries?: number;
+  /** Предел и окно подстройки задержки (нет полей: lagSec и 3 выдоха) */
+  lagMaxSec?: number;
+  lagWindow?: number;
   /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
   lagSec: number;
   /** Задержка подстраивалась под человека до этого значения, с (нет в журналах до 24.12.2026: постоянная) */
@@ -261,8 +266,8 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps };
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: CONFIG.lagSec, lagMinSec: CONFIG.lagMinSec }, true);
+    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries };
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: CONFIG.lagSec, lagMinSec: CONFIG.lagMinSec, lagMaxSec: CONFIG.lagMaxSec, lagWindow: CONFIG.lagWindow }, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -596,6 +601,9 @@ class LiveSession {
       lagSec: this.core.scorer.lagSec,
       lagMinSec: this.core.scorer.lagMinSec ?? undefined,
       noiseAdapt: this.core.noiseAdapt,
+      lagMaxSec: this.core.scorer.lagMaxSec,
+      lagWindow: this.core.scorer.lagWindow,
+      toleranceTries: this.core.scorer.toleranceSteps ? this.core.scorer.toleranceTries : undefined,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -690,7 +698,7 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumLate').textContent = String(s.late);
   const sc = core.scorer;
   $('sumTol').textContent = sc.toleranceSteps
-    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.`
+    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${CONFIG.toleranceTries} раза — дальше в этой сессии он не включался.`}`
     : `Допуск: ${fmtNum(sc.toleranceSec)} с.`;
   $('sumWarn').hidden = !s.unreliable;
   // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.
