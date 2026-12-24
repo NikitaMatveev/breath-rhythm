@@ -1,4 +1,5 @@
 import { CONFIG } from './config';
+import { saveFile } from './save';
 import { calibrateValues, type Calibration } from './analysis';
 import { ExhaleDetector, stats, toDb, type Stats } from './detector';
 import { looksLikeHeadset } from './devices';
@@ -472,7 +473,7 @@ $('btnCopy').addEventListener('click', async () => {
   setTimeout(() => ($('btnCopy').textContent = 'Скопировать отчёт'), 1500);
 });
 $('btnReport').addEventListener('click', () => {
-  download(new Blob([JSON.stringify(buildReport(), null, 2)], { type: 'application/json' }), `stage0-report-${stamp()}.json`);
+  saveFile(new Blob([JSON.stringify(buildReport(), null, 2)], { type: 'application/json' }), `stage0-report-${stamp()}.json`);
 });
 $('btnRec').addEventListener('click', async () => {
   if (!engine || measuring || leak) return; // запись перезапускает отсчёт уровня
@@ -483,7 +484,7 @@ $('btnRec').addEventListener('click', async () => {
     $('recState').textContent = 'идёт запись микрофона';
   } else {
     recording = false;
-    download(encodeWavInt16(await engine.stop(), engine.ctx.sampleRate), `stage0-mic-${stamp()}.wav`);
+    saveFile(encodeWavInt16(await engine.stop(), engine.ctx.sampleRate), `stage0-mic-${stamp()}.wav`);
     await startMeter(false);
     $('btnRec').textContent = '● Записать WAV';
     $('recState').textContent = '';
@@ -587,13 +588,6 @@ function round(v: number) {
 }
 function stamp() {
   return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-}
-function download(blob: Blob, name: string) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function escapeHtml(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

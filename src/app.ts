@@ -1,4 +1,5 @@
 import { CONFIG } from './config';
+import { saveFile } from './save';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
 import { looksLikeHeadset, micErrorText, micProcessed } from './devices';
@@ -22,6 +23,16 @@ const LS = {
 };
 
 // ---------- журнал ----------
+/** Что браузер сообщает о микрофоне */
+interface MicState {
+  at: number;
+  label: string;
+  state: string;
+  muted: boolean;
+  sampleRate?: number;
+  processed: boolean;
+}
+
 export interface Journal {
   app: 'breath-rhythm';
   version: 2;
@@ -36,6 +47,8 @@ export interface Journal {
   lpHz: number;
   sections: number;
   microphone: string;
+  /** Микрофон на старте и при каждой его смене: at — время записи, с (для отладки, в оценку не идёт) */
+  micLog?: MicState[];
   referenceVolume: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
@@ -246,6 +259,8 @@ class LiveSession {
   calibOk = false;
   heardCount = 0;
   frozenRemain = 0;
+  readonly micLog: MicState[] = [];
+  private nextMicCheck = 0;
 
   constructor(
     private a: SessionAudio,
@@ -377,8 +392,23 @@ class LiveSession {
     if (m.firstMain) playChime(this.a.ctx, c.start - 0.05);
   }
 
+  /** Раз в секунду: не сменился ли микрофон. Телефон может переключить его сам. */
+  private checkMic() {
+    if (this.core.lastT < this.nextMicCheck) return;
+    this.nextMicCheck = this.core.lastT + 1;
+    const t = this.a.track;
+    if (!t) return;
+    const s = t.getSettings();
+    const now: MicState = { at: this.core.lastT, label: t.label, state: t.readyState, muted: t.muted, sampleRate: s.sampleRate, processed: micProcessed(s) };
+    const last = this.micLog[this.micLog.length - 1];
+    if (last && JSON.stringify({ ...last, at: 0 }) === JSON.stringify({ ...now, at: 0 })) return;
+    this.micLog.push(now);
+    if (debug) $('runMic').textContent = `Микрофон: ${this.micLog.map((m) => `${m.label || 'без названия'}${m.muted ? ' (молчит)' : ''}`).join(' → ')}`;
+  }
+
   private onLevel(i: number, rms: number) {
     this.core.frame(i, rms);
+    this.checkMic();
     // любой распознанный выдох — дыхание снова слышно
     if (this.core.detections.length !== this.heardCount) {
       this.heardCount = this.core.detections.length;
@@ -523,7 +553,8 @@ class LiveSession {
     await this.a.ctx.resume();
     if (!this.a.track || this.a.track.readyState !== 'live') {
       try {
-        await openMic();
+        // тот же микрофон, что выбран на старте, а не системный по умолчанию
+        await openMic($<HTMLSelectElement>('micSelect').value || undefined);
       } catch (e) {
         $('pauseReason').textContent = micErrorText(e);
         return;
@@ -595,6 +626,7 @@ class LiveSession {
       lpHz: CONFIG.detectorLpHz,
       sections: CONFIG.hpSections,
       microphone: this.a.track?.label ?? '',
+      micLog: this.micLog,
       referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
       toleranceSteps: this.core.scorer.toleranceSteps ? [...this.core.scorer.toleranceSteps] : undefined,
@@ -647,6 +679,7 @@ $('btnStart').addEventListener('click', async () => {
   showNotice(null);
   $('runMsg').textContent = '';
   $('runText').textContent = '';
+  $('runMic').textContent = '';
   show('scrRun');
   await live.start();
   tick();
@@ -719,10 +752,10 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
 $('btnAgain').addEventListener('click', () => show('scrStart'));
 $('btnAbortWav').addEventListener('click', () => $('btnDlWav').click());
 $('btnAbortJournal').addEventListener('click', () => $('btnDlJournal').click());
-$('btnDlWav').addEventListener('click', () => lastDownload?.wav && download(lastDownload.wav, `session-${stamp(lastDownload.journal)}.wav`));
+$('btnDlWav').addEventListener('click', () => lastDownload?.wav && saveFile(lastDownload.wav, `session-${stamp(lastDownload.journal)}.wav`));
 $('btnDlJournal').addEventListener('click', () => {
   if (!lastDownload) return;
-  download(new Blob([JSON.stringify(lastDownload.journal)], { type: 'application/json' }), `session-${stamp(lastDownload.journal)}.json`);
+  saveFile(new Blob([JSON.stringify(lastDownload.journal)], { type: 'application/json' }), `session-${stamp(lastDownload.journal)}.json`);
 });
 
 // ---------- режим повтора ----------
@@ -771,11 +804,4 @@ function fmtNum(v: number) {
 }
 function stamp(j: Journal) {
   return j.createdAt.replace(/[:.]/g, '-').slice(0, 19);
-}
-function download(blob: Blob, name: string) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
