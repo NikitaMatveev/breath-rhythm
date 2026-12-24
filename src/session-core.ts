@@ -35,13 +35,17 @@ export class SessionCore {
   calibs: CalibDecision[] = [];
   paused = false;
   private base: Calibration | null = null;
+  /** Начала выдохов эталона, по которым громкость ещё не измерена, и измеренная громкость последних циклов */
+  private toMeasure: number[] = [];
+  private loud: number[] = [];
 
-  /** noiseAdapt — порог следует за шумом во время занятия (в старых журналах — нет) */
+  /** noiseAdapt — порог следует за шумом во время занятия, exhaleAdapt — ещё и за громкостью выдохов (в старых журналах — нет) */
   constructor(
     readonly hop: number,
     readonly sampleRate: number,
     scoring: ScorerOptions = {},
     readonly noiseAdapt = false,
+    readonly exhaleAdapt = false,
   ) {
     this.scorer = new Scorer(scoring);
   }
@@ -52,6 +56,7 @@ export class SessionCore {
     this.t.push(t);
     this.db.push(db);
     this.lastT = t;
+    if (this.exhaleAdapt && !this.paused) this.measureExhale();
     if (this.detector && !this.paused) {
       this.adaptThreshold(i);
       const ev = this.detector.push(t, db);
@@ -64,17 +69,34 @@ export class SessionCore {
   }
 
   /**
-   * Стало шумнее, чем на разогреве, — порог поднимается по той же формуле, стихло — возвращается.
-   * Ниже порога разогрева не опускается (иначе вдохи и утечка эталона сошли бы за выдох), а при зазоре
-   * меньше calibMinMarginDb больше не растёт: там выдох от шума не отличить, сработает «Стало шумно».
+   * Порог во время занятия — по той же формуле, что на разогреве, но по свежим фону и громкости выдохов:
+   * микрофон отодвинули, стало шумнее, на разогреве молчали. При зазоре меньше calibMinMarginDb к шуму не
+   * приближается: там выдох от шума не отличить, сработает «Стало шумно» или «Не слышу дыхание».
+   * Без exhaleAdapt (журналы до него) — только вверх за шумом и не ниже порога разогрева.
    */
   private adaptThreshold(i: number) {
     if (!this.noiseAdapt || !this.base || !this.detector) return;
     if (i % Math.round((CONFIG.noiseAdaptEverySec * this.sampleRate) / this.hop) !== 0) return;
+    const noise = this.recentNoiseDb();
+    if (this.exhaleAdapt) {
+      // не слышно (зазор мал) — громкость не трогаем: порог не должен опускаться до шума, пока человек не дышит
+      const loud = percentile(this.loud, 0.5);
+      if (this.loud.length === CONFIG.exhaleAdaptCycles && loud - noise >= CONFIG.calibMinMarginDb) this.base = { ...this.base, exhaleDb: loud };
+    }
     const { noiseDb, exhaleDb } = this.base;
-    const now = Math.min(exhaleDb - CONFIG.calibMinMarginDb, Math.max(noiseDb, this.recentNoiseDb()));
+    const now = Math.min(exhaleDb - CONFIG.calibMinMarginDb, this.exhaleAdapt ? noise : Math.max(noiseDb, noise));
     this.thresholdDb = now + CONFIG.thresholdFraction * (exhaleDb - now);
     this.detector.thresholdDb = this.thresholdDb;
+  }
+
+  /** Цикл прошёл — насколько громким в нём был выдох. */
+  private measureExhale() {
+    if (!this.toMeasure.length || this.lastT < this.toMeasure[0] + CONFIG.exhaleLookSec) return;
+    this.toMeasure.shift();
+    const perSec = this.sampleRate / this.hop;
+    const last = this.db.slice(-Math.round(CONFIG.exhaleLookSec * perSec)).sort((a, b) => b - a);
+    this.loud.push(last[Math.round(CONFIG.exhaleLoudSec * perSec)]);
+    if (this.loud.length > CONFIG.exhaleAdaptCycles) this.loud.shift();
   }
 
   /** Фон за последние noisyWindowSec */
@@ -107,6 +129,7 @@ export class SessionCore {
     switch (e.type) {
       case 'cycle':
         this.scorer.addCycle(e.cycle);
+        this.toMeasure.push(e.cycle.exhaleStart);
         return;
       case 'calib': {
         const to = this.lastT + 1e-6;
@@ -125,6 +148,7 @@ export class SessionCore {
       }
       case 'pause':
         this.paused = true;
+        this.toMeasure = [];
         this.scorer.pause(this.lastT);
         return;
       case 'resume':
@@ -152,11 +176,11 @@ export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Arr
  * Нет lagMinSec, noiseAdapt, toleranceSteps — задержка, порог и допуск во время занятия не менялись.
  */
 export function replay(
-  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean; toleranceSteps?: number[]; toleranceTries?: number; lagMaxSec?: number; lagWindow?: number },
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean; exhaleAdapt?: boolean; toleranceSteps?: number[]; toleranceTries?: number; lagMaxSec?: number; lagWindow?: number },
   samples: Float32Array,
   sampleRate: number,
 ): SessionCore {
-  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec, toleranceSteps: j.toleranceSteps, toleranceTries: j.toleranceTries, lagMaxSec: j.lagMaxSec, lagWindow: j.lagWindow }, j.noiseAdapt ?? false);
+  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec, toleranceSteps: j.toleranceSteps, toleranceTries: j.toleranceTries, lagMaxSec: j.lagMaxSec, lagWindow: j.lagWindow }, j.noiseAdapt ?? false, j.exhaleAdapt ?? false);
   const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections, j.lpHz ?? 0);
   let e = 0;
   const ev = j.events;

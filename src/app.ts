@@ -17,8 +17,8 @@ const LS = {
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
-  // новый ключ: раньше выбранный допуск действовал и вне отладки, теперь по умолчанию автоматический
-  tol: 'br.toleranceFixed',
+  // новый ключ: допуск теперь считается от самого эталона, прежние числа значили другое
+  tol: 'br.toleranceFromReference',
   dizzySeen: 'br.dizzySeen',
 };
 
@@ -59,12 +59,14 @@ export interface Journal {
   /** Предел и окно подстройки задержки (нет полей: lagSec и 3 выдоха) */
   lagMaxSec?: number;
   lagWindow?: number;
-  /** Задержка ожидаемого выдоха после эталона, с (нет в старых журналах: тогда 0) */
+  /** Ожидаемый момент после эталона, с: в новых сессиях 0, допуск считается от самого эталона */
   lagSec: number;
   /** Задержка подстраивалась под человека до этого значения, с (нет в журналах до 24.12.2026: постоянная) */
   lagMinSec?: number;
   /** Порог подстраивался под шум (нет в журналах до 24.12.2026: постоянный) */
   noiseAdapt?: boolean;
+  /** Порог подстраивался и под громкость выдохов (нет поля: нет) */
+  exhaleAdapt?: boolean;
   events: CoreEvent[];
   thresholdDb: number | null;
   calibs: CalibDecision[];
@@ -277,7 +279,7 @@ class LiveSession {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
     const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries };
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: CONFIG.lagSec, lagMinSec: CONFIG.lagMinSec, lagMaxSec: CONFIG.lagMaxSec, lagWindow: CONFIG.lagWindow }, true);
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: 0 }, true, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -626,10 +628,8 @@ class LiveSession {
       toleranceSec: this.core.scorer.toleranceSec,
       toleranceSteps: this.core.scorer.toleranceSteps ? [...this.core.scorer.toleranceSteps] : undefined,
       lagSec: this.core.scorer.lagSec,
-      lagMinSec: this.core.scorer.lagMinSec ?? undefined,
       noiseAdapt: this.core.noiseAdapt,
-      lagMaxSec: this.core.scorer.lagMaxSec,
-      lagWindow: this.core.scorer.lagWindow,
+      exhaleAdapt: this.core.exhaleAdapt,
       toleranceTries: this.core.scorer.toleranceSteps ? this.core.scorer.toleranceTries : undefined,
       events: this.events,
       thresholdDb: this.core.thresholdDb,

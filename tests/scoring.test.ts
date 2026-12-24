@@ -152,7 +152,7 @@ describe('чувствительность и подсказка по умолч
   });
 });
 
-describe('задержка подстраивается под реакцию', () => {
+describe('старые журналы: задержка подстраивается под реакцию', () => {
   const mk = (lagMinSec?: number) => {
     const s = new Scorer({ windowSec: 4, toleranceSec: 0.5, lagSec: 0.3, lagMinSec });
     cycles(12).forEach((c) => s.addCycle(c));
@@ -284,5 +284,16 @@ describe('две попытки на каждый допуск', () => {
     expect(s.closedToleranceSec).toBe(0.2);
     go(...exact, ...exact);
     expect(s.currentToleranceSec).toBe(0.3);
+  });
+});
+
+describe('допуск от самого эталона, одним числом', () => {
+  it('начинает с 0,8 и спускается по 0,1, пока время реакции помещается', () => {
+    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries });
+    cycles(40).forEach((c) => s.addCycle(c));
+    expect(s.currentToleranceSec).toBe(0.8);
+    for (let i = 0; i < 40; i++) expect(ex(s, i * 10 + 4 + 0.33)!.outcome).toBe('ok');
+    expect(s.currentToleranceSec).toBe(0.4); // 0,3 меньше реакции 0,33
+    expect(CONFIG.toleranceSteps[CONFIG.toleranceSteps.length - 1]).toBe(0);
   });
 });

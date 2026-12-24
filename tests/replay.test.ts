@@ -5,11 +5,11 @@ import { planSession } from '../src/sequence';
 import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
-/** Подстройка допуска и задержки, как на занятии */
-const extra = { toleranceSteps: [...CONFIG.toleranceSteps], toleranceTries: CONFIG.toleranceTries, lagMaxSec: CONFIG.lagMaxSec, lagWindow: CONFIG.lagWindow };
+/** Подстройка допуска, как на занятии */
+const extra = { toleranceSteps: [...CONFIG.toleranceSteps], toleranceTries: CONFIG.toleranceTries };
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
-function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number; noiseAmp?: number; adapt?: boolean }) {
+function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number; noiseAmp?: number; adapt?: boolean; quietWarmup?: number }) {
   const sr = 16000;
   const hop = Math.round(CONFIG.meterHopSec * sr);
   const plan = planSession(seed, { warmupSec: 60, mainSec: 120 });
@@ -24,12 +24,14 @@ function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateA
     const shift = opts.lateAt?.includes(k) ? 2 : 0;
     const on = off + c.exhaleStart + shift;
     const len = c.lengthSec * 0.5;
-    for (let i = Math.floor(on * sr); i < Math.min(x.length, (on + len) * sr); i++) x[i] += 0.01 * rnd();
+    // quietWarmup — на разогреве микрофон дальше, выдох тише
+    const amp = opts.quietWarmup && c.phase === 'warmup' ? opts.quietWarmup : 0.01;
+    for (let i = Math.floor(on * sr); i < Math.min(x.length, (on + len) * sr); i++) x[i] += amp * rnd();
   });
 
   if (opts.noiseFrom !== undefined) for (let i = Math.floor(opts.noiseFrom * sr); i < x.length; i++) x[i] += (opts.noiseAmp ?? 0.02) * rnd();
 
-  const core = opts.adapt ? new SessionCore(hop, sr, { lagMinSec: CONFIG.lagMinSec, ...extra }, true) : new SessionCore(hop, sr);
+  const core = opts.adapt ? new SessionCore(hop, sr, { ...extra }, true, true) : new SessionCore(hop, sr);
   const events: CoreEvent[] = [];
   const log = (e: CoreEvent) => {
     events.push(e);
@@ -87,7 +89,7 @@ describe('режим повтора даёт тот же итог', () => {
     it(name, () => {
       const live = simulate(77, opts);
       const sc = live.core.scorer;
-      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { lagMinSec: CONFIG.lagMinSec, noiseAdapt: true, ...extra } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
+      const j = { hop: live.hop, hpHz: CONFIG.detectorHpHz, sections: CONFIG.hpSections, events: live.events, toleranceSec: sc.toleranceSec, lagSec: sc.lagSec, ...(opts.adapt ? { noiseAdapt: true, exhaleAdapt: true, ...extra } : {}), ...(opts.lpHz ? { lpHz: opts.lpHz } : {}) }; // без lpHz — как старый журнал
       const rep = replay(j, live.wav, live.sr);
       const res = (c: SessionCore) => c.scorer.cycles.map((x) => c.scorer.results.get(x.id));
       expect(rep.thresholdDb).toBe(live.core.thresholdDb);
@@ -138,9 +140,16 @@ describe('режим повтора даёт тот же итог', () => {
       expect(s.prompts.length).toBeGreaterThan(0);
       expect(s.prompts).not.toContain(false);
     });
-    it('тишина порог не опускает и ложных выдохов не даёт', () => {
+    it('после разогрева выдохи стали громче — порог поднимается за ними', () => {
+      const q = { quietWarmup: 0.002 };
+      const off = simulate(77, q).core, on = simulate(77, { ...q, adapt: true }).core;
+      expect(off.thresholdDb).toBe(off.calibs[0].calib.thresholdDb);
+      expect(on.thresholdDb! - on.calibs[0].calib.thresholdDb).toBeGreaterThan(3);
+      expect(summarize(on.scorer.scoredResults()).notHeard).toBe(0);
+    });
+    it('человек перестал дышать: порог почти не меняется и ложных выдохов не даёт', () => {
       const s = simulate(77, { silentFrom: 14, adapt: true });
-      expect(s.core.thresholdDb!).toBeGreaterThanOrEqual(s.core.calibs[0].calib.thresholdDb);
+      expect(Math.abs(s.core.thresholdDb! - s.core.calibs[0].calib.thresholdDb)).toBeLessThan(1);
       expect(s.prompts).not.toContain(true);
     });
   });

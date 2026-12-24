@@ -2,6 +2,9 @@ import { CONFIG } from './config';
 
 // Оценка сбоев — без звука, только числа. Таблица «Что считается сбоем» из ТЗ.
 
+/** Старые журналы: после стольких «в ритме» подряд задержка подстраивалась (в новых сессиях задержки нет) */
+const LAG_ADAPT_AFTER = 3;
+
 export type Outcome = 'ok' | 'early' | 'late' | 'missed';
 
 export interface ScoreCycle {
@@ -37,7 +40,7 @@ export interface ScorerOptions {
   toleranceSec?: number;
   /** Допуск подстраивается по этим шагам, от широкого к узкому; начинаем с первого. Не задано — постоянный toleranceSec */
   toleranceSteps?: readonly number[];
-  /** Постоянная задержка распознанного выдоха, с: ожидаемый момент = начало выдоха эталона + lagSec */
+  /** Ожидаемый момент = начало выдоха эталона + lagSec. В новых сессиях 0; нужна для повтора журналов 17–24.12.2026 */
   lagSec?: number;
   /** Задержка подстраивается под человека в пределах lagMinSec…lagSec. Не задано — постоянная (старые журналы) */
   lagMinSec?: number;
@@ -94,10 +97,10 @@ export class Scorer {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
     this.toleranceSteps = o.toleranceSteps ?? null;
     this.toleranceSec = this.toleranceSteps?.[0] ?? o.toleranceSec ?? CONFIG.toleranceSec;
-    this.lagSec = o.lagSec ?? CONFIG.lagSec;
+    this.lagSec = o.lagSec ?? 0;
     this.lagMinSec = o.lagMinSec ?? null;
     this.lagMaxSec = o.lagMaxSec ?? this.lagSec;
-    this.lagWindow = o.lagWindow ?? CONFIG.lagAdaptAfter;
+    this.lagWindow = o.lagWindow ?? LAG_ADAPT_AFTER;
     this.toleranceTries = o.toleranceTries ?? Infinity;
     this.currentLagSec = this.lagSec;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
@@ -167,7 +170,7 @@ export class Scorer {
     }
     this.reactions.push(reaction);
     if (this.reactions.length > this.lagWindow) this.reactions.shift();
-    if (this.reactions.length < CONFIG.lagAdaptAfter) return;
+    if (this.reactions.length < LAG_ADAPT_AFTER) return;
     const median = [...this.reactions].sort((a, b) => a - b)[Math.floor(this.reactions.length / 2)];
     this.currentLagSec = Math.min(this.lagMaxSec, Math.max(this.lagMinSec, median));
   }
