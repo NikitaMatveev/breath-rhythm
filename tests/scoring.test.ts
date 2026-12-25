@@ -289,7 +289,7 @@ describe('две попытки на каждый допуск', () => {
 
 describe('допуск от самого эталона, одним числом', () => {
   it('начинает с 0,8 и спускается по 0,1, пока время реакции помещается', () => {
-    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries });
+    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps });
     cycles(40).forEach((c) => s.addCycle(c));
     expect(s.currentToleranceSec).toBe(0.8);
     for (let i = 0; i < 40; i++) expect(ex(s, i * 10 + 4 + 0.33)!.outcome).toBe('ok');
@@ -299,8 +299,8 @@ describe('допуск от самого эталона, одним числом
 });
 
 describe('допуск сужается, даже если следующий шаг ещё не по силам', () => {
-  const mk = (n = 60) => {
-    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries, tolerancePush: true });
+  const mk = (toleranceTries?: number, n = 80) => {
+    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps, toleranceTries, tolerancePush: true });
     cycles(n).forEach((c) => s.addCycle(c));
     let i = 0;
     const go = (...devs: number[]) => devs.map((d) => ex(s, i++ * 10 + 4 + d)!.outcome);
@@ -316,22 +316,20 @@ describe('допуск сужается, даже если следующий ш
     expect(s.currentToleranceSec).toBe(0.4);
   });
 
-  it('не укладывается в следующий шаг — всё равно на шаг уже; два сбоя — обратно, две попытки — закрыт', () => {
+  it('не укладывается в следующий шаг — всё равно на шаг уже; два сбоя — обратно, и так сколько угодно раз', () => {
     const { s, go } = mk();
-    go(...four(0.35), ...four(0.35));
-    expect(s.currentToleranceSec).toBe(0.3);
-    expect(go(0.35, 0.35)).toEqual(['late', 'late']);
-    expect(s.currentToleranceSec).toBe(0.4);
     go(...four(0.35));
-    expect(s.currentToleranceSec).toBe(0.3);
-    go(0.35, 0.35);
-    expect(s.closedToleranceSec).toBe(0.3);
-    go(...four(0.35), ...four(0.35));
-    expect(s.currentToleranceSec).toBe(0.4);
+    for (let k = 0; k < 6; k++) {
+      expect(s.currentToleranceSec).toBe(0.4);
+      go(...four(0.35));
+      expect(s.currentToleranceSec).toBe(0.3);
+      expect(go(0.35, 0.35)).toEqual(['late', 'late']);
+    }
+    expect(s.closedToleranceSec).toBeNull();
   });
 
-  it('через закрытый шаг не перепрыгивает', () => {
-    const { s, go } = mk();
+  it('журналы 25.12 с двумя попытками: через закрытый шаг не перепрыгивает', () => {
+    const { s, go } = mk(2);
     go(...four(0.35), ...four(0.35), 0.35, 0.35, ...four(0.35), 0.35, 0.35); // 0,3 закрыт
     go(...four(0.05));
     expect(s.currentToleranceSec).toBe(0.4);

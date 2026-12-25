@@ -63,7 +63,7 @@ export interface Journal {
   toleranceSec: number;
   /** Допуск подстраивался по этим шагам (нет поля: постоянный) */
   toleranceSteps?: number[];
-  /** Попыток на шаг допуска (нет поля: без ограничения) */
+  /** Попыток на шаг допуска; только в журналах 24–25.12.2026 (нет поля: без ограничения) */
   toleranceTries?: number;
   /** Допуск сужался, даже если выдохи не укладывались в следующий шаг (нет поля: только если укладывались) */
   tolerancePush?: boolean;
@@ -298,7 +298,7 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries, tolerancePush: true };
+    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, tolerancePush: true };
     this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: 0 }, true, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
@@ -723,7 +723,6 @@ class LiveSession {
       lagSec: this.core.scorer.lagSec,
       noiseAdapt: this.core.noiseAdapt,
       exhaleAdapt: this.core.exhaleAdapt,
-      toleranceTries: this.core.scorer.toleranceSteps ? this.core.scorer.toleranceTries : undefined,
       tolerancePush: this.core.scorer.toleranceSteps ? this.core.scorer.tolerancePush : undefined,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
@@ -823,7 +822,7 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumLate').textContent = String(s.late);
   const sc = core.scorer;
   $('sumTol').textContent = sc.toleranceSteps
-    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${CONFIG.toleranceTries} раза — дальше в этой сессии он не включался.`}`
+    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${sc.toleranceTries} раза — дальше в этой сессии он не включался.`}`
     : `Допуск: ${fmtNum(sc.toleranceSec)} с.`;
   $('sumWarn').hidden = !s.unreliable;
   // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.

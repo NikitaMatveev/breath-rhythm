@@ -6,7 +6,7 @@ import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
 /** Подстройка допуска, как на занятии */
-const extra = { toleranceSteps: [...CONFIG.toleranceSteps], toleranceTries: CONFIG.toleranceTries, tolerancePush: true };
+const extra = { toleranceSteps: [...CONFIG.toleranceSteps], tolerancePush: true };
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
 function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number; noiseAmp?: number; adapt?: boolean; quietWarmup?: number }) {
