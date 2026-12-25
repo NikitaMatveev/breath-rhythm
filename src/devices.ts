@@ -54,6 +54,21 @@ export function phoneMicInstead(mics: Mic[], label: string): Mic | null {
   return mics.find((m) => phone.test(m.label)) ?? null;
 }
 
+export type AudioDevice = Pick<MediaDeviceInfo, 'kind' | 'deviceId' | 'label'>;
+
+export const listAudioDevices = async (): Promise<AudioDevice[]> =>
+  (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind !== 'videoinput');
+
+/**
+ * Какие устройства пропали. Порядок и новые устройства не важны: Safari переставляет список, когда меняется микрофон по умолчанию.
+ * Chrome показывает вывод по умолчанию отдельной строкой «default»: сменилось её название — звук пошёл в другое место.
+ */
+export function goneDevices(before: AudioDevice[], after: AudioDevice[]): AudioDevice[] {
+  const key = (d: AudioDevice) => `${d.kind}|${d.deviceId}|${d.kind === 'audiooutput' && d.deviceId === 'default' ? d.label : ''}`;
+  const now = new Set(after.map(key));
+  return before.filter((d) => !now.has(key(d)));
+}
+
 interface MicSource {
   openMic(deviceId?: string): Promise<MediaStreamTrack>;
 }

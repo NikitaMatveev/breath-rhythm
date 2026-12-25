@@ -2,7 +2,7 @@ import { CONFIG } from './config';
 import { saveFile } from './save';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
-import { looksLikeHeadset, micErrorText, micProcessed, openMicFor } from './devices';
+import { goneDevices, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
@@ -33,6 +33,13 @@ interface MicState {
   processed: boolean;
 }
 
+interface DeviceChange {
+  at: number;
+  devices: string[];
+  microphone: string;
+  action: string;
+}
+
 export interface Journal {
   app: 'breath-rhythm';
   version: 2;
@@ -49,6 +56,8 @@ export interface Journal {
   microphone: string;
   /** Микрофон на старте и при каждой его смене: at — время записи, с (для отладки, в оценку не идёт) */
   micLog?: MicState[];
+  /** Браузер сообщил о смене устройств: что в списке, какой микрофон работает и что сделала программа */
+  deviceLog?: DeviceChange[];
   referenceVolume: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
@@ -56,6 +65,8 @@ export interface Journal {
   toleranceSteps?: number[];
   /** Попыток на шаг допуска (нет поля: без ограничения) */
   toleranceTries?: number;
+  /** Допуск сужался, даже если выдохи не укладывались в следующий шаг (нет поля: только если укладывались) */
+  tolerancePush?: boolean;
   /** Предел и окно подстройки задержки (нет полей: lagSec и 3 выдоха) */
   lagMaxSec?: number;
   lagWindow?: number;
@@ -258,11 +269,20 @@ class LiveSession {
   frozenRemain = 0;
   readonly micLog: MicState[] = [];
   private nextMicCheck = 0;
+  readonly deviceLog: DeviceChange[] = [];
+  /** Устройства и микрофон, с которыми занятие началось (или продолжилось после паузы) */
+  private devices: AudioDevice[] = [];
+  private micLabel = '';
+  private micReopens = 0;
+  private checkingDevices = false;
+  private checkDevicesAgain = false;
 
   constructor(
     private a: SessionAudio,
     private p: BreathPlayer,
     private b: Beeper,
+    /** Микрофон, выбранный в списке на старте */
+    private micId: string | undefined,
   ) {
     const sp = CONFIG.sharpness[sharp];
     const plan = planSession(this.seed, { warmupSec: CONFIG.warmupSec, mainSec: minutes * 60, stepMin: sp.stepMin, stepMax: sp.stepMax });
@@ -278,7 +298,7 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries };
+    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries, tolerancePush: true };
     this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: 0 }, true, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
@@ -299,6 +319,7 @@ class LiveSession {
       );
     };
     a.onLevel = (i, rms) => this.onLevel(i, rms);
+    await this.rememberDevices();
     this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, lpHz: CONFIG.detectorLpHz, sections: CONFIG.hpSections, record: debug });
 
     p.stop();
@@ -401,6 +422,75 @@ class LiveSession {
     if (last && JSON.stringify({ ...last, at: 0 }) === JSON.stringify({ ...now, at: 0 })) return;
     this.micLog.push(now);
     if (debug) $('runMic').textContent = `Микрофон: ${this.micLog.map((m) => `${m.label || 'без названия'}${m.muted ? ' (молчит)' : ''}`).join(' → ')}`;
+  }
+
+  private async rememberDevices() {
+    this.micLabel = this.a.track?.label ?? '';
+    this.devices = await listAudioDevices();
+  }
+
+  /**
+   * Браузер сообщил о смене устройств или микрофон отключился. Само событие ничего не значит: на iPhone оно приходит и оттого,
+   * что мы переключили микрофон. Останавливаемся, только если пропало устройство или нужный микрофон не вернуть.
+   */
+  async devicesChanged() {
+    if (this.checkingDevices) {
+      this.checkDevicesAgain = true;
+      return;
+    }
+    this.checkingDevices = true;
+    try {
+      do {
+        this.checkDevicesAgain = false;
+        await this.checkDevices();
+      } while (this.checkDevicesAgain);
+    } finally {
+      this.checkingDevices = false;
+    }
+  }
+
+  private get running() {
+    return this.state === 'warmup' || this.state === 'main';
+  }
+
+  private async checkDevices() {
+    if (!this.running) return;
+    let now = await listAudioDevices();
+    let gone = goneDevices(this.devices, now);
+    if (gone.length) {
+      await new Promise((r) => setTimeout(r, CONFIG.deviceGoneWaitSec * 1000));
+      now = await listAudioDevices();
+      gone = goneDevices(this.devices, now);
+    }
+    if (!this.running) return;
+    const track = this.a.track;
+    const log = (action: string) =>
+      this.deviceLog.push({ at: this.core.lastT, devices: now.map((d) => `${d.kind}: ${d.label}`), microphone: track?.label ?? '', action });
+    if (gone.length) {
+      log('стоп: пропало устройство');
+      this.pause(gone[0].label ? `отключилось или сменилось устройство «${gone[0].label}»` : 'сменилось аудиоустройство');
+      return;
+    }
+    const ended = !track || track.readyState !== 'live';
+    if (!ended && track.label === this.micLabel) {
+      log('продолжаем');
+      return;
+    }
+    if (this.state === 'main' || this.micReopens >= CONFIG.micReopenTries) {
+      log('стоп: микрофон');
+      this.pause(ended ? 'микрофон отключился' : `микрофон переключился на «${track.label}»`);
+      return;
+    }
+    // разогрев: сами возвращаем нужный микрофон; пока он открывается, в запись идёт тишина, часы не сбиваются
+    log('включаем микрофон заново');
+    this.micReopens++;
+    try {
+      await openMic(this.micId);
+    } catch {
+      this.pause('микрофон отключился');
+      return;
+    }
+    this.checkDevicesAgain = true;
   }
 
   private onLevel(i: number, rms: number) {
@@ -548,7 +638,7 @@ class LiveSession {
   async resume() {
     if (this.state !== 'paused') return;
     await this.a.ctx.resume();
-    if (!this.a.track || this.a.track.readyState !== 'live') {
+    if (!this.a.track || this.a.track.readyState !== 'live' || this.a.track.label !== this.micLabel) {
       try {
         // тот же микрофон, что выбран на старте, а не системный по умолчанию
         await openMic($<HTMLSelectElement>('micSelect').value || undefined);
@@ -561,6 +651,8 @@ class LiveSession {
       this.finish(true);
       return;
     }
+    await this.rememberDevices();
+    if (this.state !== 'paused') return;
     $('pauseBox').hidden = true;
     this.unscoredLeft = CONFIG.resumeUnscoredCycles;
     this.log({ at: this.core.lastT, type: 'resume' });
@@ -624,6 +716,7 @@ class LiveSession {
       sections: CONFIG.hpSections,
       microphone: this.a.track?.label ?? '',
       micLog: this.micLog,
+      deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
       toleranceSteps: this.core.scorer.toleranceSteps ? [...this.core.scorer.toleranceSteps] : undefined,
@@ -631,6 +724,7 @@ class LiveSession {
       noiseAdapt: this.core.noiseAdapt,
       exhaleAdapt: this.core.exhaleAdapt,
       toleranceTries: this.core.scorer.toleranceSteps ? this.core.scorer.toleranceTries : undefined,
+      tolerancePush: this.core.scorer.toleranceSteps ? this.core.scorer.tolerancePush : undefined,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -671,7 +765,7 @@ $('btnStart').addEventListener('click', async () => {
   $('btnTry').textContent = '▶ Послушать';
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
-  live = new LiveSession(audio, player, beeper);
+  live = new LiveSession(audio, player, beeper, $<HTMLSelectElement>('micSelect').value || undefined);
   $('pauseBox').hidden = true;
   $('abortDl').hidden = true;
   showNotice(null);
@@ -707,9 +801,9 @@ function drawGuide(s: LiveSession) {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) live?.pause('вкладка ушла в фон');
 });
-navigator.mediaDevices?.addEventListener('devicechange', () => live?.pause('сменилось аудиоустройство'));
+navigator.mediaDevices?.addEventListener('devicechange', () => live?.devicesChanged());
 setInterval(() => {
-  if (live && audio?.track && audio.track.readyState === 'ended') live.pause('микрофон отключился');
+  if (live && audio?.track && audio.track.readyState === 'ended') live.devicesChanged();
 }, 500);
 
 // ---------- итог ----------

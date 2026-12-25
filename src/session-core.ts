@@ -176,11 +176,11 @@ export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Arr
  * Нет lagMinSec, noiseAdapt, toleranceSteps — задержка, порог и допуск во время занятия не менялись.
  */
 export function replay(
-  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean; exhaleAdapt?: boolean; toleranceSteps?: number[]; toleranceTries?: number; lagMaxSec?: number; lagWindow?: number },
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean; exhaleAdapt?: boolean; toleranceSteps?: number[]; toleranceTries?: number; tolerancePush?: boolean; lagMaxSec?: number; lagWindow?: number },
   samples: Float32Array,
   sampleRate: number,
 ): SessionCore {
-  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec, toleranceSteps: j.toleranceSteps, toleranceTries: j.toleranceTries, lagMaxSec: j.lagMaxSec, lagWindow: j.lagWindow }, j.noiseAdapt ?? false, j.exhaleAdapt ?? false);
+  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec, toleranceSteps: j.toleranceSteps, toleranceTries: j.toleranceTries, tolerancePush: j.tolerancePush, lagMaxSec: j.lagMaxSec, lagWindow: j.lagWindow }, j.noiseAdapt ?? false, j.exhaleAdapt ?? false);
   const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections, j.lpHz ?? 0);
   let e = 0;
   const ev = j.events;

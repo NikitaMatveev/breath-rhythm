@@ -50,6 +50,8 @@ export interface ScorerOptions {
   lagWindow?: number;
   /** Попыток на шаг допуска за сессию; не задано — без ограничения */
   toleranceTries?: number;
+  /** Сужать допуск, даже если выдохи ещё не укладываются в следующий шаг, а если укладываются — сразу через несколько. Не задано — по-старому (журналы до 25.12.2026) */
+  tolerancePush?: boolean;
   /** Сколько ждать подтверждения выдоха после границы, прежде чем решить «не расслышан» */
   finalizeDelaySec?: number;
   promptAfter?: number;
@@ -73,6 +75,7 @@ export class Scorer {
   readonly lagMaxSec: number;
   readonly lagWindow: number;
   readonly toleranceTries: number;
+  readonly tolerancePush: boolean;
   /** Задержка сейчас */
   currentLagSec: number;
   /** Реакция (выдох − выдох эталона) в последних циклах «в ритме» подряд, с */
@@ -102,6 +105,7 @@ export class Scorer {
     this.lagMaxSec = o.lagMaxSec ?? this.lagSec;
     this.lagWindow = o.lagWindow ?? LAG_ADAPT_AFTER;
     this.toleranceTries = o.toleranceTries ?? Infinity;
+    this.tolerancePush = o.tolerancePush ?? false;
     this.currentLagSec = this.lagSec;
     this.finalizeDelaySec = o.finalizeDelaySec ?? CONFIG.minExhaleSec + 0.1;
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
@@ -194,12 +198,16 @@ export class Scorer {
     if (this.streak.length > CONFIG.toleranceTightenAfter) this.streak.shift();
     if (this.streak.length < CONFIG.toleranceTightenAfter) return;
     this.held[this.step] = true;
-    const next = this.toleranceSteps[this.step + 1];
-    if (next === undefined || this.closed(this.step + 1)) return;
-    if (this.streak.every((x) => Math.abs(x - this.currentLagSec) <= next)) {
-      this.step++;
-      this.streak = [];
-    }
+    const open = (step: number) => step < this.toleranceSteps!.length && !this.closed(step);
+    const fits = (step: number) => this.streak.every((x) => Math.abs(x - this.currentLagSec) <= this.toleranceSteps![step]);
+    let to = this.step + 1;
+    if (!open(to)) return;
+    if (this.tolerancePush) {
+      // сразу на самый узкий шаг, где все эти выдохи были бы «в ритме»; нет такого — всё равно на шаг уже
+      while (open(to + 1) && fits(to + 1)) to++;
+    } else if (!fits(to)) return;
+    this.step = to;
+    this.streak = [];
   }
 
   /** Время идёт: закрывает циклы, к которым выдох уже не может относиться → «не расслышан». */

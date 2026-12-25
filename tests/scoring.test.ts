@@ -297,3 +297,49 @@ describe('допуск от самого эталона, одним числом
     expect(CONFIG.toleranceSteps[CONFIG.toleranceSteps.length - 1]).toBe(0);
   });
 });
+
+describe('допуск сужается, даже если следующий шаг ещё не по силам', () => {
+  const mk = (n = 60) => {
+    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps, toleranceTries: CONFIG.toleranceTries, tolerancePush: true });
+    cycles(n).forEach((c) => s.addCycle(c));
+    let i = 0;
+    const go = (...devs: number[]) => devs.map((d) => ex(s, i++ * 10 + 4 + d)!.outcome);
+    return { s, go };
+  };
+  const four = (d: number) => [d, d, d, d];
+
+  it('4 подряд — сразу на самый узкий шаг, где все они были бы «в ритме»', () => {
+    const { s, go } = mk();
+    go(0.33, 0.35, 0.31);
+    expect(s.currentToleranceSec).toBe(0.8);
+    go(0.38);
+    expect(s.currentToleranceSec).toBe(0.4);
+  });
+
+  it('не укладывается в следующий шаг — всё равно на шаг уже; два сбоя — обратно, две попытки — закрыт', () => {
+    const { s, go } = mk();
+    go(...four(0.35), ...four(0.35));
+    expect(s.currentToleranceSec).toBe(0.3);
+    expect(go(0.35, 0.35)).toEqual(['late', 'late']);
+    expect(s.currentToleranceSec).toBe(0.4);
+    go(...four(0.35));
+    expect(s.currentToleranceSec).toBe(0.3);
+    go(0.35, 0.35);
+    expect(s.closedToleranceSec).toBe(0.3);
+    go(...four(0.35), ...four(0.35));
+    expect(s.currentToleranceSec).toBe(0.4);
+  });
+
+  it('через закрытый шаг не перепрыгивает', () => {
+    const { s, go } = mk();
+    go(...four(0.35), ...four(0.35), 0.35, 0.35, ...four(0.35), 0.35, 0.35); // 0,3 закрыт
+    go(...four(0.05));
+    expect(s.currentToleranceSec).toBe(0.4);
+  });
+
+  it('на самом узком шаге дальше некуда', () => {
+    const { s, go } = mk();
+    go(...four(0), ...four(0));
+    expect(s.currentToleranceSec).toBe(0);
+  });
+});
