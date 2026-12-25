@@ -2,7 +2,7 @@
 // Часы дня и setTheme — в landing/index.html: фон нужен до первой отрисовки.
 declare function setTheme(choice?: string): void;
 
-const LOCK_MS = 900;    // пока экран сменяется, прокрутка не листает дальше
+const LOCK_MS = 1200;   // пока экран сменяется, прокрутка не листает дальше
 const WHEEL_PX = 30;    // сколько прокрутить колесом или тачпадом
 const SWIPE_PX = 40;    // сколько провести пальцем
 const WHEEL_GAP_MS = 150; // тишина дольше — новое движение

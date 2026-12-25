@@ -1,4 +1,4 @@
-@import '@fontsource-variable/commissioner';
+@import '@fontsource-variable/commissioner/slnt.css'; /* с осью наклона — для логотипа */
 
 :root { --bg: #f5f3ee; --fg: #3d3c38; color-scheme: light; }
 :root[data-bg='dark'] { --bg: #1c2024; --fg: #d5d2ca; color-scheme: dark; }
@@ -22,6 +22,13 @@ h1, h2, section > p {
 section > .sub { margin-top: 0.8em; max-width: 30em; font-size: clamp(1rem, min(0.95rem + 0.6vw, 5vh), 1.5rem); }
 section > .mail { position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); font-size: 1rem; }
 
+/* Наклон букв — из самого шрифта, у скобок тот же угол; высота скобок — как у заглавной W */
+.logo {
+  display: flex; align-items: baseline; gap: 0.2em; margin-bottom: clamp(16px, 7vh, 64px); line-height: 1;
+  font-size: clamp(1.75rem, min(1.6rem + 1.6vw, 11vh), 3.25rem); font-weight: 800; font-style: oblique 12deg; letter-spacing: -0.01em;
+}
+.logo svg { height: 0.713em; fill: none; stroke: currentColor; stroke-width: 16; }
+
 .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: clamp(16px, 5vh, 44px); }
 .btn {
   padding: 0.7em 1.6em; border: 1.5px solid var(--fg); border-radius: 999px; color: var(--fg);
@@ -36,15 +43,17 @@ section > .mail { position: absolute; bottom: calc(24px + env(safe-area-inset-bo
 .js, .js body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .js main { position: fixed; inset: 0; touch-action: pinch-zoom; }
 .js section {
-  position: absolute; inset: 0; min-height: 0; opacity: 0; pointer-events: none; transform: translateY(16px);
-  transition: opacity 0.45s ease-in, transform 0.45s ease-in;
+  position: absolute; inset: 0; min-height: 0; opacity: 0; pointer-events: none; transform: translateY(10px); filter: blur(4px);
+  transition: opacity 0.8s ease-in-out, transform 0.8s ease-in-out, filter 0.8s ease-in-out;
 }
-.js section.past { transform: translateY(-16px); }
+.js section.past { transform: translateY(-10px); }
 .js section.on {
-  opacity: 1; pointer-events: auto; transform: none;
-  transition: opacity 1s ease-out 0.35s, transform 1s ease-out 0.35s;
+  opacity: 1; pointer-events: auto; transform: none; filter: none;
+  transition: opacity 2s cubic-bezier(0.4, 0, 0.3, 1) 0.5s, transform 2s cubic-bezier(0.2, 0, 0.2, 1) 0.5s, filter 1.6s ease-out 0.5s;
 }
-@media (prefers-reduced-motion: reduce) { .js section, .js section.past { transform: none; } }
+/* Первый экран при открытии страницы тоже проявляется, а не возникает сразу */
+@starting-style { .js section.on { opacity: 0; transform: translateY(10px); filter: blur(4px); } }
+@media (prefers-reduced-motion: reduce) { .js section, .js section.past { transform: none; filter: none; } }
 
 #themes { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; white-space: nowrap; }
 #themes button {
