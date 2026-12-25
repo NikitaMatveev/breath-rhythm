@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <!-- почта внизу — просто текст: без этого iPhone сам делает из неё ссылку -->
+  <meta name="format-detection" content="email=no" />
+  <meta name="theme-color" content="#f5f3ee" />
+  <meta name="description" content="Get a gentle reminder the moment you lose focus on your breathing" />
+  <title>Whoo — Stress less with focused breathing</title>
+  <script>
+    // До первой отрисовки, чтобы ночью не мигнул светлый фон. Часы — местные, посетителя.
+    var DAY_FROM = 7, DAY_TO = 19;
+    function setTheme(choice) {
+      var h = new Date().getHours();
+      var theme = choice || (h >= DAY_FROM && h < DAY_TO ? 'light' : 'dark');
+      document.documentElement.dataset.bg = theme;
+      document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#f5f3ee' : '#1c2024';
+    }
+    setTheme();
+    document.documentElement.classList.add('js');
+  </script>
+  <link rel="stylesheet" href="/src/landing.css" />
+</head>
+<body>
+<main>
+  <section class="on">
+    <div class="logo">
+      <svg viewBox="0 0 121 100" aria-hidden="true"><path transform="translate(21) skewX(-12)" d="M6 33V24Q6 6 24 6H33M67 6H76Q94 6 94 24V33M94 67V76Q94 94 76 94H67M33 94H24Q6 94 6 76V67" /></svg>
+      Whoo
+    </div>
+    <h1>Stress less with focused breathing</h1>
+    <p class="sub">Get a gentle reminder the moment you lose focus on your breathing</p>
+    <div class="buttons"><a class="btn filled" href="../">Get started</a> <a class="btn" href="#more">Learn more</a></div>
+  </section>
+  <section id="more">
+    <p>Mindfulness takes practice—it’s tough to let go of thoughts and stay present.</p>
+  </section>
+  <section>
+    <p>What if you got a reminder the moment your mind wanders?</p>
+  </section>
+  <section>
+    <p>Now you can. Breathe in sync with Whoo. It’ll gently let you know if you lose focus on its rhythm.</p>
+    <div class="buttons"><a class="btn" href="../">Get started</a></div>
+  </section>
+  <section>
+    <p>Whoo’s breathing rhythm changes randomly—so you naturally stay present just to keep up.</p>
+  </section>
+  <section>
+    <p>And the rhythm is slow—science shows slow breathing calms both your body and mind.</p>
+  </section>
+  <section>
+    <p>Whoo is free. No subscriptions, ads, extra devices—just optional donations.</p>
+    <div class="buttons"><a class="btn" href="../">Get started</a></div>
+  </section>
+  <section>
+    <p>Whoo is simple. All you need is a phone or computer, headphones, and a quiet space.</p>
+  </section>
+  <section>
+    <p>Whoo is mindful. No content feeds, streaks, or stats to pull you back into your head.</p>
+  </section>
+  <section>
+    <p>Whoo is secure. It works only in a quiet space—with no accounts and nothing to install.</p>
+  </section>
+  <section>
+    <h2>Stress less with focused breathing</h2>
+    <p class="sub">Get a gentle reminder the moment you lose focus on your breathing</p>
+    <div class="buttons"><a class="btn filled" href="../">Get started</a> <a class="btn" href="#more">Learn more</a></div>
+    <p class="mail">mikita@whoo.org</p>
+  </section>
+</main>
+
+<!-- Только по адресу /landing/?preview — для оценки фонов, посетители не видят -->
+<div id="themes" lang="ru" role="group" aria-label="Фон" hidden>
+  <button data-choice="" aria-pressed="true">По времени</button>
+  <button data-choice="light" aria-pressed="false">Светлый</button>
+  <button data-choice="dark" aria-pressed="false">Тёмный</button>
+</div>
+<script type="module" src="/src/landing.ts"></script>
+</body>
+</html>

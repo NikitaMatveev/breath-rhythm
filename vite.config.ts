@@ -11,6 +11,7 @@ export default defineConfig({
         check: resolve(__dirname, 'check.html'),
         record: resolve(__dirname, 'record.html'),
         label: resolve(__dirname, 'label.html'),
+        landing: resolve(__dirname, 'landing/index.html'),
       },
     },
   },
