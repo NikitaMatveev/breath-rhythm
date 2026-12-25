@@ -10,10 +10,24 @@
   <title>Whoo — Stress less with focused breathing</title>
   <script>
     // До первой отрисовки, чтобы ночью не мигнул светлый фон. Часы — местные, посетителя.
-    var DAY_FROM = 7, DAY_TO = 19;
+    // Светлый фон с DAY_FROM до DAY_TO, январь — декабрь, Северное полушарие (19.5 = 19:30); в Южном — сдвиг на полгода.
+    var DAY_FROM = [7, 7, 7, 6, 6, 6, 6, 6, 7, 7, 7, 7];
+    var DAY_TO = [17, 17.5, 18.5, 19.5, 20, 20.5, 20.5, 20, 19, 18, 17, 17];
+    // Часовые пояса Южного полушария: широта главного города из базы IANA (zone.tab) и прежние названия поясов
+    var SOUTH = new RegExp('^(' + [
+      'Australia/.+|Antarctica/.+|America/Argentina/.+|Brazil/.+|Chile/.+|NZ.*|US/Samoa',
+      'Africa/(Blantyre|Brazzaville|Bujumbura|Dar_es_Salaam|Gaborone|Harare|Johannesburg|Kigali|Kinshasa|Luanda|Lubumbashi|Lusaka|Maputo|Maseru|Mbabane|Nairobi|Windhoek)',
+      'America/(Araguaina|Asuncion|Bahia|Belem|Buenos_Aires|Campo_Grande|Catamarca|Cordoba|Coyhaique|Cuiaba|Eirunepe|Fortaleza|Guayaquil|Jujuy|La_Paz|Lima|Maceio|Manaus|Mendoza|Montevideo|Noronha|Porto_Acre|Porto_Velho|Punta_Arenas|Recife|Rio_Branco|Rosario|Santarem|Santiago|Sao_Paulo)',
+      'Asia/(Dili|Jakarta|Jayapura|Makassar|Pontianak|Ujung_Pandang)',
+      'Atlantic/(South_Georgia|St_Helena|Stanley)',
+      'Indian/(Antananarivo|Chagos|Christmas|Cocos|Comoro|Kerguelen|Mahe|Mauritius|Mayotte|Reunion)',
+      'Pacific/(Apia|Auckland|Bougainville|Chatham|Easter|Efate|Enderbury|Fakaofo|Fiji|Funafuti|Galapagos|Gambier|Guadalcanal|Kanton|Marquesas|Nauru|Niue|Norfolk|Noumea|Pago_Pago|Pitcairn|Port_Moresby|Rarotonga|Samoa|Tahiti|Tongatapu|Wallis)'
+    ].join('|') + ')$');
     function setTheme(choice) {
-      var h = new Date().getHours();
-      var theme = choice || (h >= DAY_FROM && h < DAY_TO ? 'light' : 'dark');
+      var now = new Date(), h = now.getHours() + now.getMinutes() / 60;
+      var south = SOUTH.test(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      var m = (now.getMonth() + (south ? 6 : 0)) % 12;
+      var theme = choice || (h >= DAY_FROM[m] && h < DAY_TO[m] ? 'light' : 'dark');
       document.documentElement.dataset.bg = theme;
       document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#f5f3ee' : '#1c2024';
     }
