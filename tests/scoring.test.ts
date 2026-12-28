@@ -397,14 +397,18 @@ describe('допуск по лучшим выдохам человека', () =>
     expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
   });
 
-  it('точные выдохи до расширения остаются в счёте; после сужения счёт с нуля', () => {
+  it('пример целиком: после каждого нового допуска — новая серия', () => {
     const { s, go } = mk();
-    go(0.4, 0.4, 0.4, 0.3, 0.3, 0.5, 0.6); // два точных, потом два сбоя
-    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
-    go(0.35); // третий точный
-    expect(s.currentToleranceSec).toBeCloseTo(0.35, 6);
-    go(0.3, 0.3);
-    expect(s.currentToleranceSec).toBeCloseTo(0.35, 6);
+    go(0.33, 0.44, 0.37);
+    expect(s.currentToleranceSec).toBeCloseTo(0.44, 6);
+    expect(go(0.35, 0.38, 0.55, 0.39)).toEqual(['ok', 'ok', 'late', 'ok']);
+    expect(s.currentToleranceSec).toBeCloseTo(0.39, 6);
+    expect(go(0.32, 0.36, 0.4, 0.45)).toEqual(['ok', 'ok', 'late', 'late']);
+    expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
+    go(0.35, 0.34); // 0,32 и 0,36 до расширения не в счёт
+    expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
+    go(0.37);
+    expect(s.currentToleranceSec).toBeCloseTo(0.37, 6);
   });
 
   it('нерасслышанный цикл между сбоями их не разрывает; результат хранит допуск своего цикла', () => {
