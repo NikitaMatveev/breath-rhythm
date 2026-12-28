@@ -132,6 +132,7 @@ const SLIDERS: Record<keyof SoundParams, [box: string, name: string, show: (v: n
   ripple: ['slAll', 'Рябь', pct],
   tone: ['slAll', 'Аккорд', pct],
   attack: ['slAll', 'Плавность начала', num],
+  bands: ['slAll', 'Шёпот', pct],
 };
 const inputs = {} as Record<keyof SoundParams, { el: HTMLInputElement; out: HTMLElement }>;
 for (const k of KEYS) {
@@ -177,9 +178,9 @@ $('btnRandom').addEventListener('click', () => {
   // разброс — в пределах того, что ещё похоже на дыхание, ветер и воду
   const r = (a: number, b: number) => a + Math.random() * (b - a);
   const p: SoundParams = {
-    inFrom: r(400, 1500), inTo: r(700, 2200), inQ: r(0.5, 5), inAir: r(0, 0.7),
-    exFrom: r(700, 2000), exTo: r(250, 900), exQ: r(0.5, 5), exAir: r(0, 0.7),
-    low: r(80, 400), ripple: Math.random() < 0.5 ? 0 : r(0.1, 0.5), tone: Math.random() < 0.6 ? 0 : r(0.1, 0.5), attack: 0.7,
+    inFrom: r(400, 1500), inTo: r(700, 2200), inQ: r(3, 12), inAir: Math.random() < 0.7 ? 0 : r(0, 0.4),
+    exFrom: r(700, 2000), exTo: r(250, 900), exQ: r(3, 12), exAir: Math.random() < 0.7 ? 0 : r(0, 0.4),
+    low: r(80, 400), ripple: Math.random() < 0.5 ? 0 : r(0.1, 0.5), tone: Math.random() < 0.6 ? 0 : r(0.1, 0.5), attack: 0.7, bands: Math.random() < 0.4 ? 0 : r(0.2, 1),
   };
   setParams(decode(encode(p))!);
   play();
