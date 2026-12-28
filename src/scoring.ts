@@ -78,7 +78,7 @@ export class Scorer {
   readonly toleranceAdapt: ToleranceAdapt | null;
   /** Допуск сейчас, если он подстраивается по лучшим выдохам */
   private adaptedSec: number;
-  /** С последней смены допуска: выдохи точнее него и сбои подряд («поспешил» — с минусом), с */
+  /** Выдохи точнее допуска с последнего сужения и сбои подряд («поспешил» — с минусом), с */
   private better: number[] = [];
   private misses: number[] = [];
   private step = 0;
@@ -211,7 +211,7 @@ export class Scorer {
   /**
    * Допуск по лучшим выдохам: несколько выдохов точнее допуска (можно не подряд) — допуск = худший из них;
    * сбои подряд — допуск = лучший из опозданий среди них, не шире начального. «Поспешил» — тоже сбой, но на сколько
-   * расширить, не говорит: если поспешили все, допуск прежний. После смены допуска счёт начинается заново.
+   * расширить, не говорит: если поспешили все, допуск прежний. Точные выдохи, сделанные до расширения, остаются в счёте.
    * Нерасслышанные циклы ничего не меняют.
    */
   private adaptToBest(r: CycleResult, a: ToleranceAdapt) {
@@ -224,6 +224,7 @@ export class Scorer {
       this.better.push(dev);
       if (this.better.length < a.tightenAfter) return;
       to = Math.max(...this.better);
+      this.better = [];
     } else {
       this.misses.push(dev);
       if (this.misses.length < a.loosenAfter) return;
@@ -233,8 +234,6 @@ export class Scorer {
       to = Math.min(this.toleranceSec, ...late);
     }
     this.adaptedSec = to;
-    this.better = [];
-    this.misses = [];
   }
 
   /** Журналы до 28.12.2026. Несколько точных выдохов подряд — допуск уже; сбои подряд — шире. Нерасслышанные циклы ничего не меняют. */

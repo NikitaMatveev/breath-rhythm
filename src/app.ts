@@ -212,22 +212,57 @@ async function openMic(deviceId?: string) {
 $('micSelect').addEventListener('change', (e) => openMic((e.target as HTMLSelectElement).value));
 $('outSelect').addEventListener('change', (e) => audio?.setOutput((e.target as HTMLSelectElement).value).catch((err) => alert(String(err))));
 
-$('btnTry').addEventListener('click', () => {
-  if (!player || !beeper || live) return;
-  if (player.playing) {
-    player.stop();
-    beeper.cancel();
-    $('btnTry').textContent = '▶ Послушать';
-  } else {
+/**
+ * Разбудить звук и микрофон: пока человек был в другом приложении, iPhone их усыпляет, и сами они не просыпаются.
+ * Вызывать из нажатия кнопки, иначе Safari не разрешит звук.
+ */
+async function wakeAudio(withMic = true) {
+  const { ctx } = audio!;
+  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, CONFIG.audioWakeWaitSec * 1000))]);
+  const t = audio!.track;
+  if (withMic && (!t || t.readyState !== 'live' || t.muted)) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+  if (ctx.state !== 'running') throw new Error('звук не включился. Обновите страницу и разрешите микрофон ещё раз.');
+}
+
+function stopTry() {
+  player?.stop();
+  beeper?.cancel();
+  $('btnTry').textContent = '▶ Послушать';
+  $('btnTryNoMic').textContent = '▶ Послушать без микрофона';
+}
+
+/** Прослушивание эталона. Без микрофона — в отладке: сравнить, портит ли звук включённый микрофон. */
+let tryBusy = false;
+async function toggleTry(btn: string, withMic: boolean) {
+  if (!audio || !player || !beeper || live || tryBusy) return;
+  const wasPlaying = player.playing && $(btn).textContent!.startsWith('■');
+  stopTry();
+  if (wasPlaying) return;
+  tryBusy = true;
+  $('startError').hidden = true;
+  try {
+    if (!withMic) audio.closeMic();
+    await wakeAudio(withMic);
     player.nextCycleLen = () => CONFIG.warmupCycleSec;
     // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
     player.onCycle = (c) => beeper!.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
     player.onFinished = () => {};
     player.lookaheadSec = 1.5;
     player.start();
-    $('btnTry').textContent = '■ Остановить';
+    $(btn).textContent = '■ Остановить';
+  } catch (e) {
+    showStartError(e);
+  } finally {
+    tryBusy = false;
   }
-});
+}
+const startErrorText = (e: unknown) => (e instanceof DOMException ? micErrorText(e) : `Не получилось: ${(e as Error).message}`);
+function showStartError(e: unknown) {
+  $('startError').textContent = startErrorText(e);
+  $('startError').hidden = false;
+}
+$('btnTry').addEventListener('click', () => toggleTry('btnTry', true));
+$('btnTryNoMic').addEventListener('click', () => toggleTry('btnTryNoMic', false));
 
 // ---------- экраны ----------
 function show(id: 'scrStart' | 'scrRun' | 'scrSummary') {
@@ -644,15 +679,13 @@ class LiveSession {
 
   async resume() {
     if (this.state !== 'paused') return;
-    await this.a.ctx.resume();
-    if (!this.a.track || this.a.track.readyState !== 'live' || this.a.track.label !== this.micLabel) {
-      try {
-        // тот же микрофон, что выбран на старте, а не системный по умолчанию
-        await openMic($<HTMLSelectElement>('micSelect').value || undefined);
-      } catch (e) {
-        $('pauseReason').textContent = micErrorText(e);
-        return;
-      }
+    try {
+      await wakeAudio();
+      // тот же микрофон, что выбран на старте, а не системный по умолчанию
+      if (this.a.track?.label !== this.micLabel) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+    } catch (e) {
+      $('pauseReason').textContent = startErrorText(e);
+      return;
     }
     if (!this.mainQueue.length) {
       this.finish(true);
@@ -754,21 +787,21 @@ class LiveSession {
 }
 
 $('btnStart').addEventListener('click', async () => {
-  if (!audio || !player || !beeper || live) return;
+  if (!audio || !player || !beeper || live || tryBusy) return;
+  tryBusy = true;
   $('startError').hidden = true;
-  // телефон мог сменить микрофон уже после выбора: в списке один, а работает другой
-  const chosen = $<HTMLSelectElement>('micSelect').selectedOptions[0]?.text;
-  const swapped = !!audio.track?.label && !!chosen && audio.track.label !== chosen;
-  if (!audio.track || audio.track.readyState !== 'live' || swapped) {
-    try {
-      await openMic($<HTMLSelectElement>('micSelect').value || undefined);
-    } catch (e) {
-      $('startError').textContent = micErrorText(e);
-      $('startError').hidden = false;
-      return;
-    }
+  stopTry();
+  try {
+    await wakeAudio();
+    // телефон мог сменить микрофон уже после выбора: в списке один, а работает другой
+    const chosen = $<HTMLSelectElement>('micSelect').selectedOptions[0]?.text;
+    if (audio.track?.label && chosen && audio.track.label !== chosen) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+  } catch (e) {
+    showStartError(e);
+    return;
+  } finally {
+    tryBusy = false;
   }
-  $('btnTry').textContent = '▶ Послушать';
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
   live = new LiveSession(audio, player, beeper, $<HTMLSelectElement>('micSelect').value || undefined);
