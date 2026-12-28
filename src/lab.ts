@@ -1,7 +1,7 @@
 import { CONFIG } from './config';
 import { micChoice, micErrorText, openMicFor } from './devices';
 import { KEYS, PRESETS, RANGES, customParams, decode, encode, saveCustom, type SoundParams } from './lab-sound';
-import { SOUNDS, type SoundKey } from './sounds';
+import { SESSION_SOUNDS, SOUNDS, type SoundKey } from './sounds';
 import { BreathPlayer, setAudioSession } from './synth';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -190,9 +190,11 @@ $('btnRandom').addEventListener('click', () => {
 const link = () => `${location.origin}${location.pathname}#${encode(params)}`;
 $('btnUse').addEventListener('click', () => {
   if (sound === 'custom') saveCustom(params);
-  localStorage.setItem('br.sound', sound);
-  localStorage.setItem('br.debug', '1');
-  $('saved').textContent = `Готово: на занятии в этом браузере будет «${SOUNDS[sound].name}» (режим отладки включён).`;
+  if (SESSION_SOUNDS.includes(sound)) {
+    localStorage.setItem('br.sound', sound);
+    localStorage.removeItem('br.labSound');
+  } else localStorage.setItem('br.labSound', sound);
+  $('saved').textContent = `Готово: на занятии в этом браузере будет «${SOUNDS[sound].name}».`;
 });
 $('btnCopy').addEventListener('click', async () => {
   try {

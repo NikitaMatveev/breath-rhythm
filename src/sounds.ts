@@ -64,7 +64,7 @@ function tones(ctx: BaseAudioContext, list: [number, number][], type: Oscillator
 
 export const SOUNDS = {
   breath: {
-    name: 'Обычное дыхание',
+    name: 'Дыхание 1',
     inGain: 1,
     exGain: 1,
     build(ctx, noise) {
@@ -149,9 +149,10 @@ export const SOUNDS = {
       return { inhale: { out: a.out }, exhale: { out: b.out }, sources: [...a.osc, ...b.osc] };
     },
   },
-  windbreath: paramSound(PRESETS.windbreath.name, () => PRESETS.windbreath.p),
-  tide: paramSound(PRESETS.tide.name, () => PRESETS.tide.p),
+  sigh: paramSound(PRESETS.sigh.name, () => PRESETS.sigh.p),
   custom: paramSound('Свой', customParams),
 } satisfies Record<string, BreathSound>;
 
 export type SoundKey = keyof typeof SOUNDS;
+/** Выбор на странице сессии; остальные звуки — только в лаборатории */
+export const SESSION_SOUNDS: SoundKey[] = ['breath', 'sigh'];
