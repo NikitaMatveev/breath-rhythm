@@ -10,6 +10,7 @@ export default defineConfig({
         index: resolve(__dirname, 'index.html'),
         check: resolve(__dirname, 'check.html'),
         record: resolve(__dirname, 'record.html'),
+        sounds: resolve(__dirname, 'sounds.html'),
         label: resolve(__dirname, 'label.html'),
         landing: resolve(__dirname, 'landing/index.html'),
       },

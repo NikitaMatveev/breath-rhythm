@@ -1,3 +1,5 @@
+import { PRESETS, customParams, paramSound } from './lab-sound';
+
 /**
  * Звуки эталонного дыхания. Огибающая громкости у всех одна (см. synth.ts), поэтому начало выдоха слышно одинаково
  * быстро и допуск между звуками сравним; отличается только то, что звучит внутри неё.
@@ -18,6 +20,8 @@ export interface BreathSound {
   /** Поправки громкости вдоха и выдоха: на слух (дБА) все звуки равны обычному дыханию */
   inGain: number;
   exGain: number;
+  /** Плавность начала (показатель огибающей); нет — как у обычного дыхания */
+  attack?: () => number;
   build: (ctx: BaseAudioContext, noise: AudioBuffer) => Voice;
 }
 
@@ -72,24 +76,6 @@ export const SOUNDS = {
       src.connect(inBp);
       src.connect(exBp).connect(exLp);
       return { inhale: { out: inBp }, exhale: { out: exLp }, sources: [src] };
-    },
-  },
-  waves: {
-    name: 'Прибой',
-    inGain: 2,
-    exGain: 1.02,
-    build(ctx, noise) {
-      const src = loop(ctx, noise);
-      // вдох — волна отступает и набирается, выдох — накатывает и растекается
-      const a = filter(ctx, 'lowpass', 500);
-      const b = filter(ctx, 'lowpass', 1800);
-      src.connect(a);
-      src.connect(b);
-      return {
-        inhale: { out: a, move: (t, d) => glide(a.frequency, t, d, 250, 900) },
-        exhale: { out: b, move: (t, d) => glide(b.frequency, t, d, 1800, 700, 220) },
-        sources: [src],
-      };
     },
   },
   wind: {
@@ -163,6 +149,9 @@ export const SOUNDS = {
       return { inhale: { out: a.out }, exhale: { out: b.out }, sources: [...a.osc, ...b.osc] };
     },
   },
+  windbreath: paramSound(PRESETS.windbreath.name, () => PRESETS.windbreath.p),
+  tide: paramSound(PRESETS.tide.name, () => PRESETS.tide.p),
+  custom: paramSound('Свой', customParams),
 } satisfies Record<string, BreathSound>;
 
 export type SoundKey = keyof typeof SOUNDS;
