@@ -2,11 +2,11 @@ import { CONFIG } from './config';
 import { saveFile } from './save';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
-import { goneDevices, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
+import { goneDevices, isBuiltinMic, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
-import { summarize, type CycleResult, type ScoreCycle } from './scoring';
+import { summarize, type CycleResult, type ScoreCycle, type ToleranceAdapt } from './scoring';
 import { BreathPlayer, Beeper, playChime, type CycleInfo } from './synth';
 import { decodeWav, encodeWavInt16 } from './wav';
 
@@ -61,7 +61,11 @@ export interface Journal {
   referenceVolume: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
-  /** Допуск подстраивался по этим шагам (нет поля: постоянный) */
+  /** Любой выдох раньше эталона — сбой (нет в журналах до 28.12.2026: допуск в обе стороны) */
+  earlyFails?: boolean;
+  /** Допуск подстраивался по лучшим выдохам (с 28.12.2026) */
+  toleranceAdapt?: ToleranceAdapt;
+  /** Допуск подстраивался по этим шагам; только в журналах 24–27.12.2026. Нет обоих полей: постоянный */
   toleranceSteps?: number[];
   /** Попыток на шаг допуска; только в журналах 24–25.12.2026 (нет поля: без ограничения) */
   toleranceTries?: number;
@@ -191,6 +195,9 @@ async function openMic(deviceId?: string) {
   const track = await openMicFor(audio, $<HTMLSelectElement>('micSelect'), deviceId);
   const devs = await navigator.mediaDevices.enumerateDevices();
   $('micWarn').hidden = looksLikeHeadset(track.label);
+  $('micWarn').textContent = isBuiltinMic(track.label)
+    ? `Дыхание слушает встроенный микрофон: с ним звук в беспроводных наушниках чище. Сядьте так, чтобы микрофон был близко ко рту — лучше всего в ${CONFIG.micDistanceCm} см.`
+    : 'В названии микрофона нет признаков гарнитуры. Проверьте, что выбран нужный микрофон.';
   $('procWarn').hidden = !micProcessed(track.getSettings());
   $('macHint').hidden = !/Macintosh/.test(navigator.userAgent);
   if (audio.canChooseOutput) {
@@ -205,22 +212,57 @@ async function openMic(deviceId?: string) {
 $('micSelect').addEventListener('change', (e) => openMic((e.target as HTMLSelectElement).value));
 $('outSelect').addEventListener('change', (e) => audio?.setOutput((e.target as HTMLSelectElement).value).catch((err) => alert(String(err))));
 
-$('btnTry').addEventListener('click', () => {
-  if (!player || !beeper || live) return;
-  if (player.playing) {
-    player.stop();
-    beeper.cancel();
-    $('btnTry').textContent = '▶ Послушать';
-  } else {
+/**
+ * Разбудить звук и микрофон: пока человек был в другом приложении, iPhone их усыпляет, и сами они не просыпаются.
+ * Вызывать из нажатия кнопки, иначе Safari не разрешит звук.
+ */
+async function wakeAudio(withMic = true) {
+  const { ctx } = audio!;
+  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, CONFIG.audioWakeWaitSec * 1000))]);
+  const t = audio!.track;
+  if (withMic && (!t || t.readyState !== 'live' || t.muted)) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+  if (ctx.state !== 'running') throw new Error('звук не включился. Обновите страницу и разрешите микрофон ещё раз.');
+}
+
+function stopTry() {
+  player?.stop();
+  beeper?.cancel();
+  $('btnTry').textContent = '▶ Послушать';
+  $('btnTryNoMic').textContent = '▶ Послушать без микрофона';
+}
+
+/** Прослушивание эталона. Без микрофона — в отладке: сравнить, портит ли звук включённый микрофон. */
+let tryBusy = false;
+async function toggleTry(btn: string, withMic: boolean) {
+  if (!audio || !player || !beeper || live || tryBusy) return;
+  const wasPlaying = player.playing && $(btn).textContent!.startsWith('■');
+  stopTry();
+  if (wasPlaying) return;
+  tryBusy = true;
+  $('startError').hidden = true;
+  try {
+    if (!withMic) audio.closeMic();
+    await wakeAudio(withMic);
     player.nextCycleLen = () => CONFIG.warmupCycleSec;
     // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
     player.onCycle = (c) => beeper!.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
     player.onFinished = () => {};
     player.lookaheadSec = 1.5;
     player.start();
-    $('btnTry').textContent = '■ Остановить';
+    $(btn).textContent = '■ Остановить';
+  } catch (e) {
+    showStartError(e);
+  } finally {
+    tryBusy = false;
   }
-});
+}
+const startErrorText = (e: unknown) => (e instanceof DOMException ? micErrorText(e) : `Не получилось: ${(e as Error).message}`);
+function showStartError(e: unknown) {
+  $('startError').textContent = startErrorText(e);
+  $('startError').hidden = false;
+}
+$('btnTry').addEventListener('click', () => toggleTry('btnTry', true));
+$('btnTryNoMic').addEventListener('click', () => toggleTry('btnTryNoMic', false));
 
 // ---------- экраны ----------
 function show(id: 'scrStart' | 'scrRun' | 'scrSummary') {
@@ -298,8 +340,8 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, tolerancePush: true };
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: 0 }, true, true);
+    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceAdapt: CONFIG.toleranceAdapt };
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, earlyFails: true, lagSec: 0 }, true, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -637,15 +679,13 @@ class LiveSession {
 
   async resume() {
     if (this.state !== 'paused') return;
-    await this.a.ctx.resume();
-    if (!this.a.track || this.a.track.readyState !== 'live' || this.a.track.label !== this.micLabel) {
-      try {
-        // тот же микрофон, что выбран на старте, а не системный по умолчанию
-        await openMic($<HTMLSelectElement>('micSelect').value || undefined);
-      } catch (e) {
-        $('pauseReason').textContent = micErrorText(e);
-        return;
-      }
+    try {
+      await wakeAudio();
+      // тот же микрофон, что выбран на старте, а не системный по умолчанию
+      if (this.a.track?.label !== this.micLabel) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+    } catch (e) {
+      $('pauseReason').textContent = startErrorText(e);
+      return;
     }
     if (!this.mainQueue.length) {
       this.finish(true);
@@ -719,11 +759,11 @@ class LiveSession {
       deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
-      toleranceSteps: this.core.scorer.toleranceSteps ? [...this.core.scorer.toleranceSteps] : undefined,
+      earlyFails: this.core.scorer.earlyFails,
+      toleranceAdapt: this.core.scorer.toleranceAdapt ?? undefined,
       lagSec: this.core.scorer.lagSec,
       noiseAdapt: this.core.noiseAdapt,
       exhaleAdapt: this.core.exhaleAdapt,
-      tolerancePush: this.core.scorer.toleranceSteps ? this.core.scorer.tolerancePush : undefined,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -747,21 +787,21 @@ class LiveSession {
 }
 
 $('btnStart').addEventListener('click', async () => {
-  if (!audio || !player || !beeper || live) return;
+  if (!audio || !player || !beeper || live || tryBusy) return;
+  tryBusy = true;
   $('startError').hidden = true;
-  // телефон мог сменить микрофон уже после выбора: в списке один, а работает другой
-  const chosen = $<HTMLSelectElement>('micSelect').selectedOptions[0]?.text;
-  const swapped = !!audio.track?.label && !!chosen && audio.track.label !== chosen;
-  if (!audio.track || audio.track.readyState !== 'live' || swapped) {
-    try {
-      await openMic($<HTMLSelectElement>('micSelect').value || undefined);
-    } catch (e) {
-      $('startError').textContent = micErrorText(e);
-      $('startError').hidden = false;
-      return;
-    }
+  stopTry();
+  try {
+    await wakeAudio();
+    // телефон мог сменить микрофон уже после выбора: в списке один, а работает другой
+    const chosen = $<HTMLSelectElement>('micSelect').selectedOptions[0]?.text;
+    if (audio.track?.label && chosen && audio.track.label !== chosen) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+  } catch (e) {
+    showStartError(e);
+    return;
+  } finally {
+    tryBusy = false;
   }
-  $('btnTry').textContent = '▶ Послушать';
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
   live = new LiveSession(audio, player, beeper, $<HTMLSelectElement>('micSelect').value || undefined);
@@ -821,14 +861,14 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumEarly').textContent = String(s.early);
   $('sumLate').textContent = String(s.late);
   const sc = core.scorer;
-  $('sumTol').textContent = sc.toleranceSteps
-    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${sc.toleranceTries} раза — дальше в этой сессии он не включался.`}`
+  $('sumTol').textContent = sc.toleranceVaries
+    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(Number(sc.currentToleranceSec.toFixed(2)))} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${sc.toleranceTries} раза — дальше в этой сессии он не включался.`}`
     : `Допуск: ${fmtNum(sc.toleranceSec)} с.`;
   $('sumWarn').hidden = !s.unreliable;
   // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.
   const everyCycle = main.length > 0 && main.every((c) => c.tempoChange);
   const changes = everyCycle ? [] : core.scorer.cycles.filter((c) => c.tempoChange).map((c) => ({ t: c.start, kind: c.tempoChange! }));
-  renderChart($('chart'), results, changes, from, to, core.scorer.toleranceSec);
+  renderChart($('chart'), results, changes, from, to, core.scorer.toleranceSec, core.scorer.earlyFails);
   const rm = $('replayMatch');
   rm.hidden = !replay;
   if (replay) {

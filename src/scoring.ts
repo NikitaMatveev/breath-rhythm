@@ -4,6 +4,14 @@ import { CONFIG } from './config';
 
 /** Старые журналы: после стольких «в ритме» подряд задержка подстраивалась (в новых сессиях задержки нет) */
 const LAG_ADAPT_AFTER = 3;
+/** Старые журналы, допуск по шагам: столько «в ритме» подряд — уже, столько сбоев подряд — шире */
+const STEP_TIGHTEN_AFTER = 4;
+const STEP_LOOSEN_AFTER = 2;
+
+export interface ToleranceAdapt {
+  tightenAfter: number;
+  loosenAfter: number;
+}
 
 export type Outcome = 'ok' | 'early' | 'late' | 'missed';
 
@@ -38,7 +46,11 @@ export interface CycleResult {
 export interface ScorerOptions {
   windowSec?: number;
   toleranceSec?: number;
-  /** Допуск подстраивается по этим шагам, от широкого к узкому; начинаем с первого. Не задано — постоянный toleranceSec */
+  /** Любой выдох раньше эталона — «поспешил», допуск действует только на опоздание. Не задано — допуск в обе стороны (журналы до 28.12.2026) */
+  earlyFails?: boolean;
+  /** Допуск подстраивается по лучшим выдохам человека, начиная с toleranceSec (см. CONFIG.toleranceAdapt) */
+  toleranceAdapt?: ToleranceAdapt;
+  /** Журналы до 28.12.2026: допуск подстраивается по этим шагам, от широкого к узкому; начинаем с первого. Не задано — постоянный toleranceSec */
   toleranceSteps?: readonly number[];
   /** Ожидаемый момент = начало выдоха эталона + lagSec. В новых сессиях 0; нужна для повтора журналов 17–24.12.2026 */
   lagSec?: number;
@@ -62,11 +74,18 @@ export class Scorer {
   /** Начальный допуск */
   readonly toleranceSec: number;
   readonly toleranceSteps: readonly number[] | null;
+  readonly earlyFails: boolean;
+  readonly toleranceAdapt: ToleranceAdapt | null;
+  /** Допуск сейчас, если он подстраивается по лучшим выдохам */
+  private adaptedSec: number;
+  /** С последней смены допуска: выдохи точнее него и сбои подряд («поспешил» — с минусом), с */
+  private better: number[] = [];
+  private misses: number[] = [];
   private step = 0;
   /** Реакция в выдохах «в ритме» подряд на этом шаге допуска, с */
   private streak: number[] = [];
   private failRun = 0;
-  /** По шагам допуска: сколько раз сорвался и удержался ли хоть раз (toleranceTightenAfter «в ритме» подряд) */
+  /** По шагам допуска: сколько раз сорвался и удержался ли хоть раз (STEP_TIGHTEN_AFTER «в ритме» подряд) */
   private drops: number[] = [];
   private held: boolean[] = [];
   /** Начальная задержка */
@@ -100,6 +119,9 @@ export class Scorer {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
     this.toleranceSteps = o.toleranceSteps ?? null;
     this.toleranceSec = this.toleranceSteps?.[0] ?? o.toleranceSec ?? CONFIG.toleranceSec;
+    this.earlyFails = o.earlyFails ?? false;
+    this.toleranceAdapt = o.toleranceAdapt ?? null;
+    this.adaptedSec = this.toleranceSec;
     this.lagSec = o.lagSec ?? 0;
     this.lagMinSec = o.lagMinSec ?? null;
     this.lagMaxSec = o.lagMaxSec ?? this.lagSec;
@@ -113,7 +135,13 @@ export class Scorer {
 
   /** Допуск сейчас */
   get currentToleranceSec() {
+    if (this.toleranceAdapt) return this.adaptedSec;
     return this.toleranceSteps?.[this.step] ?? this.toleranceSec;
+  }
+
+  /** Допуск меняется во время занятия */
+  get toleranceVaries() {
+    return this.toleranceAdapt !== null || this.toleranceSteps !== null;
   }
 
   /** Шаг закрыт до конца сессии: попытки кончились, а удержаться ни разу не вышло. */
@@ -148,7 +176,7 @@ export class Scorer {
     // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
     if (this.results.has(best.id)) return null;
     const dev = start - this.target(best);
-    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
+    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec && !(this.earlyFails && dev < 0) ? 'ok' : dev < 0 ? 'early' : 'late';
     const r = this.decide({
       cycleId: best.id,
       outcome,
@@ -158,10 +186,11 @@ export class Scorer {
       decidedAt: now,
       scored: best.scored,
       ...(this.lagMinSec === null ? {} : { lagSec: this.currentLagSec }),
-      ...(this.toleranceSteps ? { toleranceSec: this.currentToleranceSec } : {}),
+      ...(this.toleranceVaries ? { toleranceSec: this.currentToleranceSec } : {}),
     });
     this.adaptLag(r, start - best.exhaleStart);
-    this.adaptTolerance(r, start - best.exhaleStart);
+    if (this.toleranceAdapt) this.adaptToBest(r, this.toleranceAdapt);
+    else this.adaptTolerance(r, start - best.exhaleStart);
     return r;
   }
 
@@ -179,12 +208,40 @@ export class Scorer {
     this.currentLagSec = Math.min(this.lagMaxSec, Math.max(this.lagMinSec, median));
   }
 
-  /** Несколько точных выдохов подряд — допуск уже; сбои подряд — шире. Нерасслышанные циклы ничего не меняют. */
+  /**
+   * Допуск по лучшим выдохам: несколько выдохов точнее допуска (можно не подряд) — допуск = худший из них;
+   * сбои подряд — допуск = лучший из опозданий среди них, не шире начального. «Поспешил» — тоже сбой, но на сколько
+   * расширить, не говорит: если поспешили все, допуск прежний. После каждой смены допуска счёт начинается заново.
+   * Нерасслышанные циклы ничего не меняют.
+   */
+  private adaptToBest(r: CycleResult, a: ToleranceAdapt) {
+    if (!r.scored || r.deviation === null) return;
+    const dev = r.deviation;
+    let to = this.adaptedSec;
+    if (r.outcome === 'ok') {
+      this.misses = [];
+      if (dev < 0 || dev >= this.adaptedSec) return;
+      this.better.push(dev);
+      if (this.better.length < a.tightenAfter) return;
+      to = Math.max(...this.better);
+    } else {
+      this.misses.push(dev);
+      if (this.misses.length < a.loosenAfter) return;
+      const late = this.misses.filter((d) => d > 0);
+      this.misses = [];
+      if (!late.length) return;
+      to = Math.min(this.toleranceSec, ...late);
+    }
+    this.adaptedSec = to;
+    this.better = [];
+  }
+
+  /** Журналы до 28.12.2026. Несколько точных выдохов подряд — допуск уже; сбои подряд — шире. Нерасслышанные циклы ничего не меняют. */
   private adaptTolerance(r: CycleResult, reaction: number) {
     if (!this.toleranceSteps || !r.scored) return;
     if (r.outcome !== 'ok') {
       this.streak = [];
-      if (++this.failRun >= CONFIG.toleranceLoosenAfter) {
+      if (++this.failRun >= STEP_LOOSEN_AFTER) {
         this.failRun = 0;
         if (this.step > 0) {
           this.drops[this.step] = (this.drops[this.step] ?? 0) + 1;
@@ -195,8 +252,8 @@ export class Scorer {
     }
     this.failRun = 0;
     this.streak.push(reaction);
-    if (this.streak.length > CONFIG.toleranceTightenAfter) this.streak.shift();
-    if (this.streak.length < CONFIG.toleranceTightenAfter) return;
+    if (this.streak.length > STEP_TIGHTEN_AFTER) this.streak.shift();
+    if (this.streak.length < STEP_TIGHTEN_AFTER) return;
     this.held[this.step] = true;
     const open = (step: number) => step < this.toleranceSteps!.length && !this.closed(step);
     const fits = (step: number) => this.streak.every((x) => Math.abs(x - this.currentLagSec) <= this.toleranceSteps![step]);
