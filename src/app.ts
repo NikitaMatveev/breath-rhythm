@@ -8,7 +8,7 @@ import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
 import { summarize, type CycleResult, type ScoreCycle, type ToleranceAdapt } from './scoring';
 import { customParams, encode } from './lab-sound';
-import { SOUNDS, type SoundKey } from './sounds';
+import { SESSION_SOUNDS, SOUNDS, type SoundKey } from './sounds';
 import { BreathPlayer, Beeper, setAudioSession, playChime, type CycleInfo } from './synth';
 import { decodeWav, encodeWavInt16 } from './wav';
 
@@ -17,6 +17,7 @@ type SharpKey = keyof typeof CONFIG.sharpness;
 
 const LS = {
   sound: 'br.sound',
+  labSound: 'br.labSound',
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
@@ -113,9 +114,12 @@ let debug = localStorage.getItem(LS.debug) === '1';
 const savedTol = Number(localStorage.getItem(LS.tol));
 /** null — автоматический; постоянный действует только в режиме отладки */
 let fixedTolerance: number | null = (CONFIG.toleranceOptions as readonly number[]).includes(savedTol) ? savedTol : null;
-/** Звук эталона; выбор действует только в режиме отладки */
-const savedSound = localStorage.getItem(LS.sound);
-let breathSound: SoundKey = savedSound && savedSound in SOUNDS ? (savedSound as SoundKey) : 'breath';
+const savedSound = localStorage.getItem(LS.sound) as SoundKey;
+/** Звук, выбранный в лаборатории кнопкой «Использовать на занятии»; действует, пока не выбран один из двух основных */
+const savedLab = localStorage.getItem(LS.labSound);
+const labSound: SoundKey | null = savedLab && savedLab in SOUNDS && !SESSION_SOUNDS.includes(savedLab as SoundKey) ? (savedLab as SoundKey) : null;
+/** Звук эталона */
+let breathSound: SoundKey = labSound ?? (SESSION_SOUNDS.includes(savedSound) ? savedSound : 'breath');
 let live: LiveSession | null = null;
 let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
 
@@ -172,11 +176,15 @@ seg(
 );
 seg(
   $('soundSeg'),
-  (Object.keys(SOUNDS) as SoundKey[]).map((k) => ({ key: k, label: SOUNDS[k].name })),
+  [...SESSION_SOUNDS, ...(labSound ? [labSound] : [])].map((k) => ({ key: k, label: k === labSound ? `Из лаборатории: ${SOUNDS[k].name}` : SOUNDS[k].name })),
   breathSound,
   (k) => {
     breathSound = k as SoundKey;
-    localStorage.setItem(LS.sound, k);
+    if (k === labSound) localStorage.setItem(LS.labSound, k);
+    else {
+      localStorage.setItem(LS.sound, k);
+      localStorage.removeItem(LS.labSound);
+    }
     // сразу слышно новый звук, если прослушивание уже идёт
     if (clean) startTry(clean.player, clean.beeper);
     else if (player?.playing && !live) startTry(player, beeper!);
@@ -281,7 +289,7 @@ function stopTry() {
 
 function startTry(p: BreathPlayer, b: Beeper) {
   b.cancel();
-  p.sound = debug ? breathSound : 'breath';
+  p.sound = breathSound;
   p.nextCycleLen = () => CONFIG.warmupCycleSec;
   // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
   p.onCycle = (c) => b.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
@@ -879,7 +887,7 @@ $('btnStart').addEventListener('click', async () => {
   }
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
-  player.sound = debug ? breathSound : 'breath';
+  player.sound = breathSound;
   live = new LiveSession(audio, player, beeper, $<HTMLSelectElement>('micSelect').value || undefined);
   $('pauseBox').hidden = true;
   $('abortDl').hidden = true;

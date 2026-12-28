@@ -47,7 +47,7 @@ export const RANGES: Record<keyof SoundParams, [min: number, max: number, step: 
 export const KEYS = Object.keys(RANGES) as (keyof SoundParams)[];
 
 export const PRESETS = {
-  sigh: { name: 'Вздох', p: { inFrom: 620, inTo: 780, inQ: 9, inAir: 0, exFrom: 640, exTo: 460, exQ: 9, exAir: 0, low: 300, ripple: 0, tone: 0, attack: 0.7, bands: 0 } },
+  sigh: { name: 'Дыхание 2', p: { inFrom: 620, inTo: 780, inQ: 9, inAir: 0, exFrom: 640, exTo: 460, exQ: 9, exAir: 0, low: 300, ripple: 0, tone: 0, attack: 0.7, bands: 0 } },
   whisper: { name: 'Шёпот', p: { inFrom: 700, inTo: 880, inQ: 9, inAir: 0, exFrom: 620, exTo: 470, exQ: 9, exAir: 0, low: 300, ripple: 0, tone: 0, attack: 0.7, bands: 0.6 } },
   softwhisper: { name: 'Мягкий шёпот', p: { inFrom: 780, inTo: 950, inQ: 6, inAir: 0, exFrom: 680, exTo: 500, exQ: 6, exAir: 0, low: 300, ripple: 0, tone: 0, attack: 0.7, bands: 0.4 } },
   windbreath: { name: 'Дыхание + ветер', p: { inFrom: 650, inTo: 1300, inQ: 3, inAir: 0.45, exFrom: 900, exTo: 380, exQ: 2.6, exAir: 0.45, low: 120, ripple: 0, tone: 0, attack: 0.7, bands: 0 } },

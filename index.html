@@ -34,6 +34,7 @@
 
     <section id="setupBlock" class="locked">
       <div class="row">Длительность <span class="seg" id="durSeg"></span> <span class="muted">+ 1 мин разогрева</span></div>
+      <div class="row">Звук дыхания <span class="seg" id="soundSeg"></span></div>
       <div class="row">Громкость <button id="btnTry">▶ Послушать</button></div>
       <p class="hint">Громкость регулируется только на компьютере (и на наушниках, если у них есть своя). Включите «Послушать» и настройте: прозвучат дыхание и сигнал сбоя, как на занятии.</p>
       <p id="dizzy" class="callout" hidden><strong>Перед первой сессией:</strong> если закружилась голова, остановитесь и дышите как обычно.</p>
@@ -44,8 +45,6 @@
       <label><input type="checkbox" id="debugToggle" /> Режим отладки</label>
       <div id="debugBlock" hidden>
         <div class="row">Резкость смены паузы <span class="seg" id="sharpSeg"></span></div>
-        <div class="row">Звук дыхания <span class="seg" id="soundSeg"></span></div>
-        <p class="hint">Нажмите «Послушать» и переключайте: новый звук включается сразу. На занятии тоже будет он, пока включён режим отладки.</p>
         <p><a class="btn" href="./sounds.html">Лаборатория звука: собрать свой</a></p>
         <p id="micInfo" class="hint"></p>
         <div class="row">Проверка звука <button id="btnTryNoMic">▶ Послушать без микрофона</button></div>
