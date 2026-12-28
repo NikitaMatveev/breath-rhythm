@@ -369,13 +369,13 @@ describe('допуск по лучшим выдохам человека', () =>
     expect(s.currentToleranceSec).toBeCloseTo(0.42, 6);
   });
 
-  it('два сбоя подряд — допуск равен лучшему из них; один или через выдох «в ритме» — не меняется', () => {
+  it('два сбоя подряд — допуск равен худшему из них; один или через выдох «в ритме» — не меняется', () => {
     const { s, go } = mk();
     go(0.4, 0.4, 0.4);
     go(0.55, 0.3, 0.55);
     expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
     go(0.5);
-    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
+    expect(s.currentToleranceSec).toBeCloseTo(0.55, 6);
   });
 
   it('шире начального не бывает', () => {
@@ -404,11 +404,22 @@ describe('допуск по лучшим выдохам человека', () =>
     expect(go(0.35, 0.38, 0.55, 0.39)).toEqual(['ok', 'ok', 'late', 'ok']);
     expect(s.currentToleranceSec).toBeCloseTo(0.39, 6);
     expect(go(0.32, 0.36, 0.4, 0.45)).toEqual(['ok', 'ok', 'late', 'late']);
-    expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
+    expect(s.currentToleranceSec).toBeCloseTo(0.45, 6);
     go(0.35, 0.34); // 0,32 и 0,36 до расширения не в счёт
-    expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
+    expect(s.currentToleranceSec).toBeCloseTo(0.45, 6);
     go(0.37);
     expect(s.currentToleranceSec).toBeCloseTo(0.37, 6);
+  });
+
+  it('занятие 28.12: ровное дыхание у своего предела — сигнал не звучит без остановки', () => {
+    const devs = [0.465, 0.455, 0.485, 0.465, 0.445, 0.435, 0.425, 0.425, 0.435, 0.445, 0.455, 0.455, 0.485, 0.475, 0.485];
+    const run = (loosenToWorst: boolean) => {
+      const s = new Scorer({ toleranceAdapt: { ...CONFIG.toleranceAdapt, loosenToWorst }, earlyFails: true });
+      cycles(20).forEach((c) => s.addCycle(c));
+      return devs.map((d, i) => ex(s, i * 10 + 4 + d)!.outcome).slice(9);
+    };
+    expect(run(false)).toEqual(Array(6).fill('late')); // как было
+    expect(run(true).filter((o) => o === 'late').length).toBeLessThanOrEqual(4);
   });
 
   it('нерасслышанный цикл между сбоями их не разрывает; результат хранит допуск своего цикла', () => {
@@ -419,6 +430,6 @@ describe('допуск по лучшим выдохам человека', () =>
     s.advance(50);
     expect(s.results.get(4)!.outcome).toBe('missed');
     ex(s, 54.5);
-    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
+    expect(s.currentToleranceSec).toBeCloseTo(0.6, 6);
   });
 });

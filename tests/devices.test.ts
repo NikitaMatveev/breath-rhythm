@@ -41,6 +41,8 @@ describe('компьютер: вместо беспроводных наушни
   it('Mac и Windows', () => {
     expect(deviceMicInstead(mac, 'Default - AirPods Pro (Bluetooth)')?.deviceId).toBe('m');
     expect(deviceMicInstead(mac, 'realme Buds T200')?.deviceId).toBe('m');
+    expect(deviceMicInstead(mac, 'iPhone Microphone')?.deviceId).toBe('m');
+    expect(deviceMicInstead(mac, 'ZoomAudioDevice (Virtual)')?.deviceId).toBe('m');
     const win = [
       { deviceId: 'communications', label: 'Communications - Microphone Array (Intel® Smart Sound)' },
       { deviceId: 'w', label: 'Microphone Array (Intel® Smart Sound)' },

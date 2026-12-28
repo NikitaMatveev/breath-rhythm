@@ -2,11 +2,12 @@ import { CONFIG } from './config';
 import { saveFile } from './save';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
-import { goneDevices, isBuiltinMic, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
+import { goneDevices, isBuiltinMic, micChoice, type MicChoice, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
 import { summarize, type CycleResult, type ScoreCycle, type ToleranceAdapt } from './scoring';
+import { SOUNDS, type SoundKey } from './sounds';
 import { BreathPlayer, Beeper, playChime, type CycleInfo } from './synth';
 import { decodeWav, encodeWavInt16 } from './wav';
 
@@ -14,6 +15,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 type SharpKey = keyof typeof CONFIG.sharpness;
 
 const LS = {
+  sound: 'br.sound',
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
@@ -54,6 +56,10 @@ export interface Journal {
   lpHz: number;
   sections: number;
   microphone: string;
+  /** Как выбирался микрофон (нет поля: не записывали) */
+  micChoice?: MicChoice | null;
+  /** Звук эталона (нет поля: обычное дыхание) */
+  breathSound?: SoundKey;
   /** Микрофон на старте и при каждой его смене: at — время записи, с (для отладки, в оценку не идёт) */
   micLog?: MicState[];
   /** Браузер сообщил о смене устройств: что в списке, какой микрофон работает и что сделала программа */
@@ -104,6 +110,9 @@ let debug = localStorage.getItem(LS.debug) === '1';
 const savedTol = Number(localStorage.getItem(LS.tol));
 /** null — автоматический; постоянный действует только в режиме отладки */
 let fixedTolerance: number | null = (CONFIG.toleranceOptions as readonly number[]).includes(savedTol) ? savedTol : null;
+/** Звук эталона; выбор действует только в режиме отладки */
+const savedSound = localStorage.getItem(LS.sound);
+let breathSound: SoundKey = savedSound && savedSound in SOUNDS ? (savedSound as SoundKey) : 'breath';
 let live: LiveSession | null = null;
 let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
 
@@ -158,6 +167,17 @@ seg(
     localStorage.setItem(LS.tol, k);
   },
 );
+seg(
+  $('soundSeg'),
+  (Object.keys(SOUNDS) as SoundKey[]).map((k) => ({ key: k, label: SOUNDS[k].name })),
+  breathSound,
+  (k) => {
+    breathSound = k as SoundKey;
+    localStorage.setItem(LS.sound, k);
+    // сразу слышно новый звук, если прослушивание уже идёт
+    if (player?.playing && !live) startTry();
+  },
+);
 const debugToggle = $<HTMLInputElement>('debugToggle');
 debugToggle.checked = debug;
 $('debugBlock').hidden = !debug;
@@ -198,6 +218,9 @@ async function openMic(deviceId?: string) {
   $('micWarn').textContent = isBuiltinMic(track.label)
     ? `Дыхание слушает встроенный микрофон: с ним звук в беспроводных наушниках чище. Сядьте так, чтобы микрофон был близко ко рту — лучше всего в ${CONFIG.micDistanceCm} см.`
     : 'В названии микрофона нет признаков гарнитуры. Проверьте, что выбран нужный микрофон.';
+  $('micInfo').textContent = micChoice
+    ? `Микрофоны: ${micChoice.mics.join('; ')}. Браузер включил «${micChoice.opened}», работает «${micChoice.used}»${micChoice.byHand ? ' (выбран вручную)' : ''}.`
+    : '';
   $('procWarn').hidden = !micProcessed(track.getSettings());
   $('macHint').hidden = !/Macintosh/.test(navigator.userAgent);
   if (audio.canChooseOutput) {
@@ -231,6 +254,18 @@ function stopTry() {
   $('btnTryNoMic').textContent = '▶ Послушать без микрофона';
 }
 
+function startTry() {
+  const p = player!;
+  beeper!.cancel();
+  p.sound = debug ? breathSound : 'breath';
+  p.nextCycleLen = () => CONFIG.warmupCycleSec;
+  // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
+  p.onCycle = (c) => beeper!.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
+  p.onFinished = () => {};
+  p.lookaheadSec = 1.5;
+  p.start();
+}
+
 /** Прослушивание эталона. Без микрофона — в отладке: сравнить, портит ли звук включённый микрофон. */
 let tryBusy = false;
 async function toggleTry(btn: string, withMic: boolean) {
@@ -243,12 +278,7 @@ async function toggleTry(btn: string, withMic: boolean) {
   try {
     if (!withMic) audio.closeMic();
     await wakeAudio(withMic);
-    player.nextCycleLen = () => CONFIG.warmupCycleSec;
-    // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
-    player.onCycle = (c) => beeper!.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
-    player.onFinished = () => {};
-    player.lookaheadSec = 1.5;
-    player.start();
+    startTry();
     $(btn).textContent = '■ Остановить';
   } catch (e) {
     showStartError(e);
@@ -755,6 +785,8 @@ class LiveSession {
       lpHz: CONFIG.detectorLpHz,
       sections: CONFIG.hpSections,
       microphone: this.a.track?.label ?? '',
+      micChoice,
+      breathSound: this.p.sound,
       micLog: this.micLog,
       deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,
@@ -804,6 +836,7 @@ $('btnStart').addEventListener('click', async () => {
   }
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
+  player.sound = debug ? breathSound : 'breath';
   live = new LiveSession(audio, player, beeper, $<HTMLSelectElement>('micSelect').value || undefined);
   $('pauseBox').hidden = true;
   $('abortDl').hidden = true;

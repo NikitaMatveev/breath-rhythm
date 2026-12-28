@@ -11,6 +11,8 @@ const STEP_LOOSEN_AFTER = 2;
 export interface ToleranceAdapt {
   tightenAfter: number;
   loosenAfter: number;
+  /** После сбоев подряд допуск = худший из них; нет поля (журналы 28.12.2026) — лучший */
+  loosenToWorst?: boolean;
 }
 
 export type Outcome = 'ok' | 'early' | 'late' | 'missed';
@@ -133,6 +135,11 @@ export class Scorer {
     this.promptAfter = o.promptAfter ?? CONFIG.notHeardPromptAfter;
   }
 
+  /** Выдох, равный допуску, — «в ритме»: без запаса исход решала бы ошибка округления. Прежние журналы — без запаса */
+  private get epsSec() {
+    return this.toleranceAdapt?.loosenToWorst ? 1e-6 : 0;
+  }
+
   /** Допуск сейчас */
   get currentToleranceSec() {
     if (this.toleranceAdapt) return this.adaptedSec;
@@ -176,7 +183,7 @@ export class Scorer {
     // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
     if (this.results.has(best.id)) return null;
     const dev = start - this.target(best);
-    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec && !(this.earlyFails && dev < 0) ? 'ok' : dev < 0 ? 'early' : 'late';
+    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec + this.epsSec && !(this.earlyFails && dev < 0) ? 'ok' : dev < 0 ? 'early' : 'late';
     const r = this.decide({
       cycleId: best.id,
       outcome,
@@ -210,7 +217,7 @@ export class Scorer {
 
   /**
    * Допуск по лучшим выдохам: несколько выдохов точнее допуска (можно не подряд) — допуск = худший из них;
-   * сбои подряд — допуск = лучший из опозданий среди них, не шире начального. «Поспешил» — тоже сбой, но на сколько
+   * сбои подряд — допуск = худшее из опозданий среди них (loosenToWorst), не шире начального. «Поспешил» — тоже сбой, но на сколько
    * расширить, не говорит: если поспешили все, допуск прежний. После каждой смены допуска счёт начинается заново.
    * Нерасслышанные циклы ничего не меняют.
    */
@@ -220,7 +227,7 @@ export class Scorer {
     let to = this.adaptedSec;
     if (r.outcome === 'ok') {
       this.misses = [];
-      if (dev < 0 || dev >= this.adaptedSec) return;
+      if (dev < 0 || dev >= this.adaptedSec - this.epsSec) return;
       this.better.push(dev);
       if (this.better.length < a.tightenAfter) return;
       to = Math.max(...this.better);
@@ -230,7 +237,7 @@ export class Scorer {
       const late = this.misses.filter((d) => d > 0);
       this.misses = [];
       if (!late.length) return;
-      to = Math.min(this.toleranceSec, ...late);
+      to = Math.min(this.toleranceSec, a.loosenToWorst ? Math.max(...late) : Math.min(...late));
     }
     this.adaptedSec = to;
     this.better = [];

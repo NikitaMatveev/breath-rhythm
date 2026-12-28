@@ -1,4 +1,5 @@
 import { CONFIG } from './config';
+import { SOUNDS, type SoundKey, type Voice } from './sounds';
 
 export interface CycleInfo {
   index: number;
@@ -45,11 +46,13 @@ function envelope(peak: number, points = 256): Float32Array {
   return c;
 }
 
-/** Эталонное дыхание: отфильтрованный шум с огибающей. Вдох — выше и тише, выдох — ниже и громче. */
+/** Эталонное дыхание: звук из SOUNDS с огибающей. Вдох — выше и тише, выдох — ниже и громче. */
 export class BreathPlayer {
   private master: GainNode;
   private noise: AudioBuffer;
-  private src: AudioBufferSourceNode | null = null;
+  /** Каким звуком дышит эталон; действует со следующего start() */
+  sound: SoundKey = 'breath';
+  private voice: Voice | null = null;
   private inGain: GainNode | null = null;
   private exGain: GainNode | null = null;
   private timer: number | null = null;
@@ -77,36 +80,25 @@ export class BreathPlayer {
   }
 
   get playing() {
-    return this.src !== null;
+    return this.voice !== null;
   }
 
   start(at = this.ctx.currentTime + 0.15) {
     this.stop();
     const ctx = this.ctx;
-    this.src = ctx.createBufferSource();
-    this.src.buffer = this.noise;
-    this.src.loop = true;
-
-    const inBp = ctx.createBiquadFilter();
-    inBp.type = 'bandpass';
-    inBp.frequency.value = 2400;
-    inBp.Q.value = 0.7;
-    this.inGain = ctx.createGain();
-    this.inGain.gain.value = 0;
-
-    const exBp = ctx.createBiquadFilter();
-    exBp.type = 'bandpass';
-    exBp.frequency.value = 550;
-    exBp.Q.value = 0.6;
-    const exLp = ctx.createBiquadFilter();
-    exLp.type = 'lowpass';
-    exLp.frequency.value = 1600;
-    this.exGain = ctx.createGain();
-    this.exGain.gain.value = 0;
-
-    this.src.connect(inBp).connect(this.inGain).connect(this.master);
-    this.src.connect(exBp).connect(exLp).connect(this.exGain).connect(this.master);
-    this.src.start(at);
+    const sound = SOUNDS[this.sound];
+    const voice = (this.voice = sound.build(ctx, this.noise));
+    const phase = (out: AudioNode, level: number) => {
+      const trim = ctx.createGain();
+      trim.gain.value = level;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      out.connect(trim).connect(g).connect(this.master);
+      return g;
+    };
+    this.inGain = phase(voice.inhale.out, sound.inGain);
+    this.exGain = phase(voice.exhale.out, sound.exGain);
+    voice.sources.forEach((x) => x.start(at));
 
     this.nextStart = at;
     this.index = 0;
@@ -134,6 +126,8 @@ export class BreathPlayer {
       const exhaleStart = end - exDur;
       this.inGain.gain.setValueCurveAtTime(this.inhaleEnv, start, inDur);
       this.exGain.gain.setValueCurveAtTime(this.exhaleEnv, exhaleStart, exDur);
+      this.voice?.inhale.move?.(start, inDur);
+      this.voice?.exhale.move?.(exhaleStart, exDur);
       this.onCycle({ index: this.index++, start, exhaleStart, end });
       this.nextStart = end;
     }
@@ -149,12 +143,11 @@ export class BreathPlayer {
       g.gain.setValueAtTime(g.gain.value, t);
       g.gain.linearRampToValueAtTime(0, t + 0.05);
     }
-    if (this.src) {
-      const s = this.src;
-      s.stop(t + 0.06);
-      s.onended = () => s.disconnect();
+    for (const x of this.voice?.sources ?? []) {
+      x.stop(t + 0.06);
+      x.onended = () => x.disconnect();
     }
-    this.src = this.inGain = this.exGain = null;
+    this.voice = this.inGain = this.exGain = null;
   }
 }
 
