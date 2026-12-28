@@ -175,7 +175,8 @@ seg(
     breathSound = k as SoundKey;
     localStorage.setItem(LS.sound, k);
     // сразу слышно новый звук, если прослушивание уже идёт
-    if (player?.playing && !live) startTry();
+    if (clean) startTry(clean.player, clean.beeper);
+    else if (player?.playing && !live) startTry(player, beeper!);
   },
 );
 const debugToggle = $<HTMLInputElement>('debugToggle');
@@ -190,6 +191,7 @@ $('dizzy').hidden = localStorage.getItem(LS.dizzySeen) === '1';
 
 // ---------- микрофон ----------
 $('btnPermit').addEventListener('click', async () => {
+  stopTry(); // прослушивание без микрофона держит телефон в режиме «только воспроизведение»
   $('permitError').hidden = true;
   try {
     await ensureAudio();
@@ -239,48 +241,91 @@ $('outSelect').addEventListener('change', (e) => audio?.setOutput((e.target as H
  * Разбудить звук и микрофон: пока человек был в другом приложении, iPhone их усыпляет, и сами они не просыпаются.
  * Вызывать из нажатия кнопки, иначе Safari не разрешит звук.
  */
-async function wakeAudio(withMic = true) {
+async function wakeAudio() {
   const { ctx } = audio!;
   await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, CONFIG.audioWakeWaitSec * 1000))]);
   const t = audio!.track;
-  if (withMic && (!t || t.readyState !== 'live' || t.muted)) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+  if (!t || t.readyState !== 'live' || t.muted) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
   if (ctx.state !== 'running') throw new Error('звук не включился. Обновите страницу и разрешите микрофон ещё раз.');
+}
+
+/**
+ * Прослушивание совсем без микрофона (отладка): свой звуковой движок и режим «только воспроизведение». Просто закрыть микрофон мало:
+ * iPhone мог бы остаться в режиме разговора, и сравнение ничего бы не показало.
+ */
+let clean: { ctx: AudioContext; player: BreathPlayer; beeper: Beeper } | null = null;
+const rates: { mic?: number; clean?: number } = {};
+
+/** Safari: в каком режиме телефон ведёт звук. В других браузерах этого нет. */
+function setAudioSession(type: 'auto' | 'playback') {
+  const as = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (as) as.type = type;
+}
+
+function showRates() {
+  $('rateInfo').textContent = [
+    rates.mic && `с микрофоном — ${rates.mic} Гц`,
+    rates.clean && `без микрофона — ${rates.clean} Гц`,
+  ].filter(Boolean).join(', ').replace(/^(?=.)/, 'Частота звука: ');
 }
 
 function stopTry() {
   player?.stop();
   beeper?.cancel();
+  if (clean) {
+    clean.player.stop();
+    clean.ctx.close();
+    clean = null;
+    setAudioSession('auto');
+  }
   $('btnTry').textContent = '▶ Послушать';
   $('btnTryNoMic').textContent = '▶ Послушать без микрофона';
 }
 
-function startTry() {
-  const p = player!;
-  beeper!.cancel();
+function startTry(p: BreathPlayer, b: Beeper) {
+  b.cancel();
   p.sound = debug ? breathSound : 'breath';
   p.nextCycleLen = () => CONFIG.warmupCycleSec;
   // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
-  p.onCycle = (c) => beeper!.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
+  p.onCycle = (c) => b.play(c.exhaleStart + CONFIG.leakBeepOffsetSec);
   p.onFinished = () => {};
   p.lookaheadSec = 1.5;
   p.start();
 }
 
-/** Прослушивание эталона. Без микрофона — в отладке: сравнить, портит ли звук включённый микрофон. */
 let tryBusy = false;
 async function toggleTry(btn: string, withMic: boolean) {
-  if (!audio || !player || !beeper || live || tryBusy) return;
-  const wasPlaying = player.playing && $(btn).textContent!.startsWith('■');
+  if ((withMic && !audio) || live || tryBusy) return;
+  const wasPlaying = $(btn).textContent!.startsWith('■');
   stopTry();
   if (wasPlaying) return;
   tryBusy = true;
   $('startError').hidden = true;
   try {
-    if (!withMic) audio.closeMic();
-    await wakeAudio(withMic);
-    startTry();
+    if (withMic) {
+      await wakeAudio();
+      // новый движок узнаёт частоту, на которой устройство играет сейчас; у старого она прежняя
+      const probe = new AudioContext();
+      rates.mic = probe.sampleRate;
+      probe.close();
+      startTry(player!, beeper!);
+    } else {
+      audio?.closeMic();
+      audio?.ctx.suspend();
+      setAudioSession('playback');
+      const ctx = new AudioContext();
+      clean = { ctx, player: new BreathPlayer(ctx), beeper: new Beeper(ctx) };
+      await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, CONFIG.audioWakeWaitSec * 1000))]);
+      if (ctx.state !== 'running') throw new Error('звук не включился. Обновите страницу.');
+      const out = $<HTMLSelectElement>('outSelect').value;
+      if (out && 'setSinkId' in ctx) await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(out);
+      rates.clean = ctx.sampleRate;
+      startTry(clean.player, clean.beeper);
+    }
+    showRates();
     $(btn).textContent = '■ Остановить';
   } catch (e) {
+    stopTry();
     showStartError(e);
   } finally {
     tryBusy = false;
