@@ -7,8 +7,9 @@ import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
 import { summarize, type CycleResult, type ScoreCycle, type ToleranceAdapt } from './scoring';
+import { customParams, encode } from './lab-sound';
 import { SOUNDS, type SoundKey } from './sounds';
-import { BreathPlayer, Beeper, playChime, type CycleInfo } from './synth';
+import { BreathPlayer, Beeper, setAudioSession, playChime, type CycleInfo } from './synth';
 import { decodeWav, encodeWavInt16 } from './wav';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -60,6 +61,8 @@ export interface Journal {
   micChoice?: MicChoice | null;
   /** Звук эталона (нет поля: обычное дыхание) */
   breathSound?: SoundKey;
+  /** Код звука «Свой» (открывается на sounds.html#код) */
+  customSound?: string;
   /** Микрофон на старте и при каждой его смене: at — время записи, с (для отладки, в оценку не идёт) */
   micLog?: MicState[];
   /** Браузер сообщил о смене устройств: что в списке, какой микрофон работает и что сделала программа */
@@ -255,12 +258,6 @@ async function wakeAudio() {
  */
 let clean: { ctx: AudioContext; player: BreathPlayer; beeper: Beeper } | null = null;
 const rates: { mic?: number; clean?: number } = {};
-
-/** Safari: в каком режиме телефон ведёт звук. В других браузерах этого нет. */
-function setAudioSession(type: 'auto' | 'playback') {
-  const as = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-  if (as) as.type = type;
-}
 
 function showRates() {
   $('rateInfo').textContent = [
@@ -832,6 +829,7 @@ class LiveSession {
       microphone: this.a.track?.label ?? '',
       micChoice,
       breathSound: this.p.sound,
+      customSound: this.p.sound === 'custom' ? encode(customParams()) : undefined,
       micLog: this.micLog,
       deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,

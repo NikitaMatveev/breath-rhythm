@@ -1,5 +1,12 @@
 import { CONFIG } from './config';
-import { SOUNDS, type SoundKey, type Voice } from './sounds';
+import { paramSound, type SoundParams } from './lab-sound';
+import { SOUNDS, type BreathSound, type SoundKey, type Voice } from './sounds';
+
+/** Safari: в каком режиме телефон ведёт звук. В других браузерах этого нет. */
+export function setAudioSession(type: 'auto' | 'playback') {
+  const as = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (as) as.type = type;
+}
 
 export interface CycleInfo {
   index: number;
@@ -35,11 +42,11 @@ function pinkNoise(ctx: BaseAudioContext, seconds: number): AudioBuffer {
 }
 
 /** Огибающая фазы: плавный подъём и спад без щелчков, пик в первой трети. */
-function envelope(peak: number, points = 256): Float32Array {
+function envelope(peak: number, attack = 0.7, points = 256): Float32Array {
   const c = new Float32Array(points);
   for (let i = 0; i < points; i++) {
     const x = i / (points - 1);
-    c[i] = peak * Math.pow(Math.sin(Math.PI * Math.pow(x, 0.7)), 1.3);
+    c[i] = peak * Math.pow(Math.sin(Math.PI * Math.pow(x, attack)), 1.3);
   }
   c[0] = 0;
   c[points - 1] = 0;
@@ -52,6 +59,10 @@ export class BreathPlayer {
   private noise: AudioBuffer;
   /** Каким звуком дышит эталон; действует со следующего start() */
   sound: SoundKey = 'breath';
+  /** Лаборатория: звук «Свой» — из этих ползунков, а не из сохранённых */
+  custom: (() => SoundParams) | null = null;
+  /** Лаборатория: только вдохи или только выдохи подряд */
+  only: 'in' | 'ex' | null = null;
   private voice: Voice | null = null;
   private inGain: GainNode | null = null;
   private exGain: GainNode | null = null;
@@ -86,7 +97,10 @@ export class BreathPlayer {
   start(at = this.ctx.currentTime + 0.15) {
     this.stop();
     const ctx = this.ctx;
-    const sound = SOUNDS[this.sound];
+    const sound: BreathSound = this.sound === 'custom' && this.custom ? paramSound('Свой', this.custom) : SOUNDS[this.sound];
+    const attack = sound.attack?.();
+    this.inhaleEnv = envelope(0.35, attack);
+    this.exhaleEnv = envelope(1.0, attack);
     const voice = (this.voice = sound.build(ctx, this.noise));
     const phase = (out: AudioNode, level: number) => {
       const trim = ctx.createGain();
@@ -109,6 +123,13 @@ export class BreathPlayer {
   /** Планировщик с упреждением: таймер страницы только будит, время — по часам аудиодвижка. */
   private schedule() {
     if (!this.inGain || !this.exGain) return;
+    while (this.only && this.nextStart < this.ctx.currentTime + this.lookaheadSec) {
+      const inhale = this.only === 'in';
+      const dur = inhale ? CONFIG.inhaleSec : CONFIG.exhaleSec;
+      (inhale ? this.inGain : this.exGain).gain.setValueCurveAtTime(inhale ? this.inhaleEnv : this.exhaleEnv, this.nextStart, dur);
+      (inhale ? this.voice?.inhale : this.voice?.exhale)?.move?.(this.nextStart, dur);
+      this.nextStart += dur + 0.7;
+    }
     while (this.nextStart < this.ctx.currentTime + this.lookaheadSec) {
       const len = this.nextCycleLen();
       if (len === null) {

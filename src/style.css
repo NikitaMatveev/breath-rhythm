@@ -114,3 +114,9 @@ section.debug { background: transparent; border-style: dashed; }
 #chart .miss { stroke: var(--muted); stroke-width: 2; fill: none; }
 #chart .change { stroke: var(--muted); stroke-dasharray: 4 4; }
 #chart .legend text { fill: var(--fg); }
+
+.sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 28px; }
+.slider { display: grid; grid-template-columns: 1fr auto; margin: 10px 0; gap: 2px 8px; }
+.slider input { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: 0; accent-color: var(--accent); height: 28px; }
+#mineName { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+ul.hint { padding-left: 20px; }

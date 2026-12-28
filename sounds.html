@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Дыхание в ритме — лаборатория звука</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<main>
+  <nav class="nav"><a href="./index.html">Сессия</a><a href="./sounds.html" class="cur">Лаборатория звука</a></nav>
+  <header>
+    <h1>Лаборатория звука</h1>
+    <p class="sub">Соберите свой звук дыхания. Громкость выравнивается сама.</p>
+  </header>
+
+  <section>
+    <div class="row">
+      <button id="btnPlay" class="primary">▶ Слушать</button>
+      <button id="btnRandom">Случайный звук</button>
+      <span class="seg" id="partSeg"></span>
+    </div>
+    <label><input type="checkbox" id="mic" /> Включить микрофон, как на занятии</label>
+    <p class="hint">На iPhone с включённым микрофоном звук становится хуже. Проверяйте готовый звук с микрофоном: на занятии он всегда включён.</p>
+    <p id="rate" class="hint"></p>
+    <p id="error" class="error" hidden></p>
+  </section>
+
+  <section>
+    <h2>С чего начать</h2>
+    <div class="row"><span class="seg" id="presetSeg"></span></div>
+    <p class="hint">Эти звуки меняются ползунками. Для сравнения — те, что ползунками не меняются:</p>
+    <div class="row"><span class="seg" id="fixedSeg"></span></div>
+  </section>
+
+  <section>
+    <h2>Ползунки</h2>
+    <p class="hint">Отпустите ползунок — звук начнётся сначала. Удобно включить «Только вдох» или «Только выдох».</p>
+    <div class="sliders">
+      <div><h3>Вдох</h3><div id="slIn"></div></div>
+      <div><h3>Выдох</h3><div id="slEx"></div></div>
+      <div><h3>Общее</h3><div id="slAll"></div></div>
+    </div>
+    <ul class="hint">
+      <li><strong>Высота</strong> — ниже теплее, выше светлее. Разница между началом и концом — движение звука.</li>
+      <li><strong>Свист</strong> — мало: шорох; много: ветер в щели.</li>
+      <li><strong>Воздух</strong> — сколько в звуке обычного дыхания.</li>
+      <li><strong>Убрать гул</strong> — больше: нежнее, меньше «большой волны».</li>
+      <li><strong>Рябь</strong> — неровности, как у воды.</li>
+      <li><strong>Плавность начала</strong> — больше: мягче, но выдох слышен позже, и опоздание вырастет.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Понравилось</h2>
+    <div class="row">
+      <button id="btnUse" class="primary">Использовать на занятии</button>
+      <button id="btnCopy">Скопировать ссылку на звук</button>
+    </div>
+    <div class="row"><input id="mineName" placeholder="Название" maxlength="40" /><button id="btnSave">Сохранить в список</button></div>
+    <div class="row" id="mine"></div>
+    <p id="saved" class="good" role="status"></p>
+    <p class="hint">Список хранится только в этом браузере. Чтобы перенести звук на телефон, откройте там ссылку.</p>
+  </section>
+</main>
+<script type="module" src="/src/lab.ts"></script>
+</body>
+</html>
