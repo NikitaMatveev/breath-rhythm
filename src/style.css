@@ -76,7 +76,7 @@ button.big { font-size: 18px; padding: 12px 28px; }
 #guideFill.good { background: var(--ok); }
 #guideMark { position: absolute; top: -6px; bottom: -6px; left: 40%; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--fg); }
 .run .meterRow { max-width: 360px; margin: 0 auto 24px; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
 .seg button { border: 0; border-radius: 0; }
 .seg button.on { background: var(--accent); color: #fff; }
 main.wide { max-width: 1280px; }
