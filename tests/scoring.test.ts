@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
 import { Scorer, summarize, type ScoreCycle } from '../src/scoring';
 
+/** Шаги допуска из журналов 25–27.12.2026 */
+const STEPS = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0];
+
 // Циклы по 10 с, выдох эталона на 4-й секунде каждого: 4, 14, 24, 34 …
 const cycles = (n: number, scored = true): ScoreCycle[] =>
   Array.from({ length: n }, (_, i) => ({ id: i, start: i * 10, exhaleStart: i * 10 + 4, lengthSec: 10, tempoChange: null, scored }));
@@ -289,18 +292,17 @@ describe('две попытки на каждый допуск', () => {
 
 describe('допуск от самого эталона, одним числом', () => {
   it('начинает с 0,8 и спускается по 0,1, пока время реакции помещается', () => {
-    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps });
+    const s = new Scorer({ toleranceSteps: STEPS });
     cycles(40).forEach((c) => s.addCycle(c));
     expect(s.currentToleranceSec).toBe(0.8);
     for (let i = 0; i < 40; i++) expect(ex(s, i * 10 + 4 + 0.33)!.outcome).toBe('ok');
     expect(s.currentToleranceSec).toBe(0.4); // 0,3 меньше реакции 0,33
-    expect(CONFIG.toleranceSteps[CONFIG.toleranceSteps.length - 1]).toBe(0);
   });
 });
 
 describe('допуск сужается, даже если следующий шаг ещё не по силам', () => {
   const mk = (toleranceTries?: number, n = 80) => {
-    const s = new Scorer({ toleranceSteps: CONFIG.toleranceSteps, toleranceTries, tolerancePush: true });
+    const s = new Scorer({ toleranceSteps: STEPS, toleranceTries, tolerancePush: true });
     cycles(n).forEach((c) => s.addCycle(c));
     let i = 0;
     const go = (...devs: number[]) => devs.map((d) => ex(s, i++ * 10 + 4 + d)!.outcome);
@@ -339,5 +341,63 @@ describe('допуск сужается, даже если следующий ш
     const { s, go } = mk();
     go(...four(0), ...four(0));
     expect(s.currentToleranceSec).toBe(0);
+  });
+});
+
+describe('допуск по лучшим выдохам человека', () => {
+  const mk = () => {
+    const s = new Scorer({ toleranceAdapt: CONFIG.toleranceAdapt });
+    cycles(40).forEach((c) => s.addCycle(c));
+    let i = 0;
+    const go = (...devs: number[]) => devs.map((d) => ex(s, i++ * 10 + 4 + d)!.outcome);
+    return { s, go };
+  };
+
+  it('три выдоха точнее 0,8 — допуск равен худшему из них, без округления до 0,1', () => {
+    const { s, go } = mk();
+    expect(s.currentToleranceSec).toBe(0.8);
+    go(0.434, 0.464);
+    expect(s.currentToleranceSec).toBe(0.8);
+    go(0.442);
+    expect(s.currentToleranceSec).toBeCloseTo(0.464, 6);
+  });
+
+  it('три лучших — не обязательно подряд: один сбой счёт не обнуляет', () => {
+    const { s, go } = mk();
+    go(0.45, 0.45, 0.45);
+    go(0.4, 0.6, 0.42, 0.6, 0.41);
+    expect(s.currentToleranceSec).toBeCloseTo(0.42, 6);
+  });
+
+  it('два сбоя подряд — допуск равен лучшему из них; один или через выдох «в ритме» — не меняется', () => {
+    const { s, go } = mk();
+    go(0.4, 0.4, 0.4);
+    go(0.55, 0.3, 0.55);
+    expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
+    go(0.5);
+    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
+  });
+
+  it('шире начального не бывает', () => {
+    const { s, go } = mk();
+    go(0.4, 0.4, 0.4, 2, 1.5);
+    expect(s.currentToleranceSec).toBe(0.8);
+  });
+
+  it('выдох раньше эталона — «в ритме», но допуск не сужает', () => {
+    const { s, go } = mk();
+    expect(go(-0.1, -0.1, -0.1, -0.1)).toEqual(['ok', 'ok', 'ok', 'ok']);
+    expect(s.currentToleranceSec).toBe(0.8);
+  });
+
+  it('нерасслышанный цикл между сбоями их не разрывает; результат хранит допуск своего цикла', () => {
+    const { s } = mk();
+    [0, 1, 2].forEach((i) => ex(s, i * 10 + 4.4));
+    expect(s.results.get(2)!.toleranceSec).toBe(0.8);
+    ex(s, 34.6);
+    s.advance(50);
+    expect(s.results.get(4)!.outcome).toBe('missed');
+    ex(s, 54.5);
+    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
   });
 });

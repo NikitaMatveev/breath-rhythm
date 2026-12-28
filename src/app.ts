@@ -6,7 +6,7 @@ import { goneDevices, listAudioDevices, looksLikeHeadset, micErrorText, micProce
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
-import { summarize, type CycleResult, type ScoreCycle } from './scoring';
+import { summarize, type CycleResult, type ScoreCycle, type ToleranceAdapt } from './scoring';
 import { BreathPlayer, Beeper, playChime, type CycleInfo } from './synth';
 import { decodeWav, encodeWavInt16 } from './wav';
 
@@ -61,7 +61,9 @@ export interface Journal {
   referenceVolume: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
-  /** Допуск подстраивался по этим шагам (нет поля: постоянный) */
+  /** Допуск подстраивался по лучшим выдохам (с 28.12.2026) */
+  toleranceAdapt?: ToleranceAdapt;
+  /** Допуск подстраивался по этим шагам; только в журналах 24–27.12.2026. Нет обоих полей: постоянный */
   toleranceSteps?: number[];
   /** Попыток на шаг допуска; только в журналах 24–25.12.2026 (нет поля: без ограничения) */
   toleranceTries?: number;
@@ -298,7 +300,7 @@ class LiveSession {
   async start() {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceSteps: CONFIG.toleranceSteps, tolerancePush: true };
+    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceAdapt: CONFIG.toleranceAdapt };
     this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: 0 }, true, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
@@ -719,11 +721,10 @@ class LiveSession {
       deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
-      toleranceSteps: this.core.scorer.toleranceSteps ? [...this.core.scorer.toleranceSteps] : undefined,
+      toleranceAdapt: this.core.scorer.toleranceAdapt ?? undefined,
       lagSec: this.core.scorer.lagSec,
       noiseAdapt: this.core.noiseAdapt,
       exhaleAdapt: this.core.exhaleAdapt,
-      tolerancePush: this.core.scorer.toleranceSteps ? this.core.scorer.tolerancePush : undefined,
       events: this.events,
       thresholdDb: this.core.thresholdDb,
       calibs: this.core.calibs,
@@ -821,8 +822,8 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   $('sumEarly').textContent = String(s.early);
   $('sumLate').textContent = String(s.late);
   const sc = core.scorer;
-  $('sumTol').textContent = sc.toleranceSteps
-    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(sc.currentToleranceSec)} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${sc.toleranceTries} раза — дальше в этой сессии он не включался.`}`
+  $('sumTol').textContent = sc.toleranceVaries
+    ? `Допуск: начали с ${fmtNum(sc.toleranceSec)} с, закончили на ${fmtNum(Number(sc.currentToleranceSec.toFixed(2)))} с. Чем меньше, тем точнее вы дышали.${sc.closedToleranceSec === null ? '' : ` Допуск ${fmtNum(sc.closedToleranceSec)} с не удержали ${sc.toleranceTries} раза — дальше в этой сессии он не включался.`}`
     : `Допуск: ${fmtNum(sc.toleranceSec)} с.`;
   $('sumWarn').hidden = !s.unreliable;
   // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.

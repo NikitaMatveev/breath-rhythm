@@ -2,7 +2,7 @@ import { CONFIG } from './config';
 import { calibrate, detect, percentile, type Calibration } from './analysis';
 import { ExhaleDetector, toDb } from './detector';
 import { LevelMeter, hopCenter } from './dsp';
-import { Scorer, type ScoreCycle, type ScorerOptions } from './scoring';
+import { Scorer, type ScoreCycle, type ScorerOptions, type ToleranceAdapt } from './scoring';
 
 /** События, которые влияют на оценку и не выводятся из звука. В журнале, с меткой at — время последнего обработанного шага уровня. */
 export type CoreEvent =
@@ -173,14 +173,14 @@ export function sliceLevels(l: { hopSec: number; t: Float64Array; db: Float64Arr
 /**
  * Режим повтора: запись (сэмплы WAV) и события журнала → то же ядро, тот же порядок.
  * Допуск и задержка — из журнала; в старых журналах их нет: тогда ±1 с и без задержки, как было. Нет lpHz — среза ВЧ не было.
- * Нет lagMinSec, noiseAdapt, toleranceSteps — задержка, порог и допуск во время занятия не менялись.
+ * Нет lagMinSec, noiseAdapt, toleranceAdapt и toleranceSteps — задержка, порог и допуск во время занятия не менялись.
  */
 export function replay(
-  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean; exhaleAdapt?: boolean; toleranceSteps?: number[]; toleranceTries?: number; tolerancePush?: boolean; lagMaxSec?: number; lagWindow?: number },
+  j: { hop: number; hpHz: number; sections: number; events: CoreEvent[]; toleranceSec?: number; lagSec?: number; lpHz?: number; lagMinSec?: number; noiseAdapt?: boolean; exhaleAdapt?: boolean; toleranceAdapt?: ToleranceAdapt; toleranceSteps?: number[]; toleranceTries?: number; tolerancePush?: boolean; lagMaxSec?: number; lagWindow?: number },
   samples: Float32Array,
   sampleRate: number,
 ): SessionCore {
-  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec, toleranceSteps: j.toleranceSteps, toleranceTries: j.toleranceTries, tolerancePush: j.tolerancePush, lagMaxSec: j.lagMaxSec, lagWindow: j.lagWindow }, j.noiseAdapt ?? false, j.exhaleAdapt ?? false);
+  const core = new SessionCore(j.hop, sampleRate, { toleranceSec: j.toleranceSec ?? 1, lagSec: j.lagSec ?? 0, lagMinSec: j.lagMinSec, toleranceAdapt: j.toleranceAdapt, toleranceSteps: j.toleranceSteps, toleranceTries: j.toleranceTries, tolerancePush: j.tolerancePush, lagMaxSec: j.lagMaxSec, lagWindow: j.lagWindow }, j.noiseAdapt ?? false, j.exhaleAdapt ?? false);
   const m = new LevelMeter(sampleRate, j.hop / sampleRate, j.hpHz, j.sections, j.lpHz ?? 0);
   let e = 0;
   const ev = j.events;

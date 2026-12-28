@@ -6,7 +6,7 @@ import { SessionCore, replay, type CoreEvent } from '../src/session-core';
 import { summarize } from '../src/scoring';
 
 /** Подстройка допуска, как на занятии */
-const extra = { toleranceSteps: [...CONFIG.toleranceSteps], tolerancePush: true };
+const extra = { toleranceAdapt: CONFIG.toleranceAdapt };
 
 /** Имитация живой сессии: worklet (квантование + уровень) и события с меткой времени последнего шага. */
 function simulate(seed: number, opts: { lpHz?: number; noiseFrom?: number; lateAt?: number[]; pauseAt?: number; silentFrom?: number; noiseAmp?: number; adapt?: boolean; quietWarmup?: number }) {
@@ -134,7 +134,7 @@ describe('режим повтора даёт тот же итог', () => {
       expect(off.notHeard).toBeGreaterThan(3);
       expect(s.notHeard).toBeLessThanOrEqual(2);
       // допуск сам сужается почти до нуля и даёт сбои на сотых долях — здесь важно, что выдох распознан вовремя
-      expect(rs.filter((r) => r.deviation !== null && Math.abs(r.deviation) > CONFIG.toleranceSteps[0]).length).toBeLessThanOrEqual(1);
+      expect(rs.filter((r) => r.deviation !== null && Math.abs(r.deviation) > CONFIG.toleranceSec).length).toBeLessThanOrEqual(1);
       expect(on.core.thresholdDb!).toBeGreaterThan(on.core.calibs[0].calib.thresholdDb);
     });
     it('шум громче выдоха: по-прежнему «шумно»', () => {

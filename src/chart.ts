@@ -54,7 +54,7 @@ export function renderChart(
       continue;
     }
     const d = r.deviation ?? 0;
-    const tip = `${d > 0 ? '+' : ''}${d.toFixed(1)} с`;
+    const tip = `${d > 0 ? '+' : ''}${d.toFixed(2)} с`;
     if (r.outcome === 'ok') {
       add(`<circle class="ok" cx="${cx}" cy="${y(d)}" r="5"><title>в ритме, ${tip}</title></circle>`);
     } else if (r.far) {
