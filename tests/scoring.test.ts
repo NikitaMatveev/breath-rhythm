@@ -346,7 +346,7 @@ describe('допуск сужается, даже если следующий ш
 
 describe('допуск по лучшим выдохам человека', () => {
   const mk = () => {
-    const s = new Scorer({ toleranceAdapt: CONFIG.toleranceAdapt });
+    const s = new Scorer({ toleranceAdapt: CONFIG.toleranceAdapt, earlyFails: true });
     cycles(40).forEach((c) => s.addCycle(c));
     let i = 0;
     const go = (...devs: number[]) => devs.map((d) => ex(s, i++ * 10 + 4 + d)!.outcome);
@@ -384,10 +384,27 @@ describe('допуск по лучшим выдохам человека', () =>
     expect(s.currentToleranceSec).toBe(0.8);
   });
 
-  it('выдох раньше эталона — «в ритме», но допуск не сужает', () => {
+  it('выдох раньше эталона — сбой, даже на 0,05 с; два таких подряд допуск не меняют', () => {
     const { s, go } = mk();
-    expect(go(-0.1, -0.1, -0.1, -0.1)).toEqual(['ok', 'ok', 'ok', 'ok']);
-    expect(s.currentToleranceSec).toBe(0.8);
+    go(0.4, 0.4, 0.4);
+    expect(go(-0.05, -0.1)).toEqual(['early', 'early']);
+    expect(s.currentToleranceSec).toBeCloseTo(0.4, 6);
+  });
+
+  it('поспешил и опоздал подряд — допуск по опозданию', () => {
+    const { s, go } = mk();
+    go(0.4, 0.4, 0.4, -0.05, 0.5);
+    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
+  });
+
+  it('после расширения счёт с нуля: сузить могут только три новых выдоха', () => {
+    const { s, go } = mk();
+    go(0.4, 0.4, 0.4, 0.3, 0.3, 0.5, 0.6); // два точных до расширения не в счёт
+    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
+    go(0.35, 0.35);
+    expect(s.currentToleranceSec).toBeCloseTo(0.5, 6);
+    go(0.45);
+    expect(s.currentToleranceSec).toBeCloseTo(0.45, 6);
   });
 
   it('нерасслышанный цикл между сбоями их не разрывает; результат хранит допуск своего цикла', () => {

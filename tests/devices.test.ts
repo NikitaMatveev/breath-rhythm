@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeMicIndex, goneDevices, micProcessed, phoneMicInstead } from '../src/devices';
+import { activeMicIndex, goneDevices, micProcessed, deviceMicInstead } from '../src/devices';
 
 describe('предупреждение об обработке звука', () => {
   it('включена любая обработка, в том числе строкой', () => {
@@ -23,11 +23,34 @@ describe('какой микрофон работает', () => {
     expect(activeMicIndex(mics, 'iPhone Microphone', 'a')).toBe(0);
     expect(activeMicIndex(mics, 'Неизвестный', 'x')).toBe(-1);
   });
-  it('iPhone: вместо беспроводных наушников — микрофон телефона, проводные и компьютер не трогаем', () => {
-    expect(phoneMicInstead(mics, 'realme Buds T200')?.deviceId).toBe('a');
-    expect(phoneMicInstead(mics, 'iPhone Microphone')).toBeNull();
-    expect(phoneMicInstead(mics, 'EarPods')).toBeNull();
-    expect(phoneMicInstead([{ deviceId: 'c', label: 'MacBook Air Microphone' }], 'realme Buds T200')).toBeNull();
+  it('iPhone: вместо беспроводных наушников — микрофон телефона, проводные не трогаем', () => {
+    expect(deviceMicInstead(mics, 'realme Buds T200')?.deviceId).toBe('a');
+    expect(deviceMicInstead(mics, 'iPhone Microphone')).toBeNull();
+    expect(deviceMicInstead(mics, 'EarPods')).toBeNull();
+  });
+});
+
+describe('компьютер: вместо беспроводных наушников — встроенный микрофон', () => {
+  const mac = [
+    { deviceId: 'default', label: 'Default - AirPods Pro (Bluetooth)' },
+    { deviceId: 'i', label: 'iPhone Microphone' },
+    { deviceId: 'a', label: 'AirPods Pro (Bluetooth)' },
+    { deviceId: 'e', label: 'External Microphone (Built-in)' },
+    { deviceId: 'm', label: 'MacBook Air Microphone (Built-in)' },
+  ];
+  it('Mac и Windows', () => {
+    expect(deviceMicInstead(mac, 'Default - AirPods Pro (Bluetooth)')?.deviceId).toBe('m');
+    expect(deviceMicInstead(mac, 'realme Buds T200')?.deviceId).toBe('m');
+    const win = [
+      { deviceId: 'communications', label: 'Communications - Microphone Array (Intel® Smart Sound)' },
+      { deviceId: 'w', label: 'Microphone Array (Intel® Smart Sound)' },
+    ];
+    expect(deviceMicInstead(win, 'Headset (T200 Hands-Free AG Audio) (Bluetooth)')?.deviceId).toBe('w');
+  });
+  it('проводные, настольный и сам встроенный не трогаем; встроенного нет — тоже', () => {
+    for (const l of ['External Microphone (Built-in)', 'EarPods', 'Yeti Stereo Microphone (046d:0ab7)', 'MacBook Air Microphone (Built-in)'])
+      expect(deviceMicInstead(mac, l)).toBeNull();
+    expect(deviceMicInstead([{ deviceId: 'a', label: 'AirPods Pro (Bluetooth)' }], 'AirPods Pro (Bluetooth)')).toBeNull();
   });
 });
 

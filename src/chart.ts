@@ -11,6 +11,8 @@ export function renderChart(
   from: number,
   to: number,
   tol: number = CONFIG.toleranceSec,
+  /** Раньше эталона — всегда сбой: полоса допуска только вверх от нуля */
+  earlyFails = false,
 ) {
   const W = 900, H = 340, L = 64, R = 16, T = 28, B = 66;
   const lim = CONFIG.windowSec;
@@ -21,7 +23,7 @@ export function renderChart(
 
   // полоса допуска; если он менялся — ступеньками, по циклам
   const band = (t0: number, t1: number, v: number) =>
-    add(`<rect class="band" x="${x(t0)}" y="${y(v)}" width="${x(t1) - x(t0)}" height="${y(-v) - y(v)}"/>`);
+    add(`<rect class="band" x="${x(t0)}" y="${y(v)}" width="${x(t1) - x(t0)}" height="${y(earlyFails ? 0 : -v) - y(v)}"/>`);
   const known = results.filter((r) => r.toleranceSec !== undefined);
   if (known.length)
     known.forEach((r, i) => band(i ? r.cycle.start : from, known[i + 1]?.cycle.start ?? to, r.toleranceSec!));

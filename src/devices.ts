@@ -1,6 +1,13 @@
 const HEADSET_RE = /earpods|headset|гарнитур|headphone|наушник|usb|lightning|external|внешн|wired|hands-free|jack|разъ[её]м/i;
 const BUILTIN_RE = /macbook|built-in|встроен|internal|webcam|камер|facetime|iphone|airpods|bluetooth/i;
 
+/** Беспроводные наушники. Chrome сам дописывает «(Bluetooth)» к названию устройства */
+const WIRELESS_RE = /bluetooth|airpods|buds|hands-free/i;
+/** Микрофон, встроенный в компьютер. «External Microphone (Built-in)» — это гарнитура в разъёме 3,5 мм, не он */
+const COMPUTER_MIC_RE = /macbook|imac|built-in|встроен|internal|microphone array|(массив|набор) микрофонов/i;
+
+export const isBuiltinMic = (label: string) => COMPUTER_MIC_RE.test(label) && !/external|внешн/i.test(label) && !WIRELESS_RE.test(label);
+
 /** Похоже ли название микрофона на проводную гарнитуру. На Mac гарнитура в разъёме 3,5 мм — «External Microphone (Built-in)». */
 export function looksLikeHeadset(label: string) {
   return /external|внешн/i.test(label) || (HEADSET_RE.test(label) && !BUILTIN_RE.test(label));
@@ -45,13 +52,17 @@ export function fillMicSelect(sel: HTMLSelectElement, mics: Mic[], track: MediaS
 }
 
 /**
- * Микрофон самого iPhone, если Safari включил вместо него микрофон беспроводных наушников (у них он рядом с динамиком
- * и ловит эталон). Проводная гарнитура остаётся: её микрофон ближе ко рту.
+ * Микрофон самого устройства, если браузер включил микрофон беспроводных наушников: у них он рядом с динамиком и ловит эталон,
+ * а звук в наушниках, пока он включён, становится хуже. Проводная гарнитура остаётся: её микрофон ближе ко рту.
+ * На компьютере — только если наушники узнаны по названию: незнакомый микрофон может быть отдельным, настольным.
  */
-export function phoneMicInstead(mics: Mic[], label: string): Mic | null {
+export function deviceMicInstead(mics: Mic[], label: string): Mic | null {
   const phone = /iphone|ipad/i;
+  const real = mics.filter((m) => m.deviceId !== 'default' && m.deviceId !== 'communications');
+  const builtin = real.find((m) => isBuiltinMic(m.label));
+  if (builtin) return WIRELESS_RE.test(label) ? builtin : null;
   if (phone.test(label) || looksLikeHeadset(label)) return null;
-  return mics.find((m) => phone.test(m.label)) ?? null;
+  return real.find((m) => phone.test(m.label)) ?? null;
 }
 
 export type AudioDevice = Pick<MediaDeviceInfo, 'kind' | 'deviceId' | 'label'>;
@@ -79,9 +90,9 @@ const listMics = async () => (await navigator.mediaDevices.enumerateDevices()).f
 export async function openMicFor(src: MicSource, sel: HTMLSelectElement, deviceId?: string): Promise<MediaStreamTrack> {
   let track = await src.openMic(deviceId);
   let mics = await listMics();
-  const phone = deviceId ? null : phoneMicInstead(mics, track.label);
-  if (phone) {
-    track = await src.openMic(phone.deviceId);
+  const own = deviceId ? null : deviceMicInstead(mics, track.label);
+  if (own) {
+    track = await src.openMic(own.deviceId);
     mics = await listMics();
   }
   fillMicSelect(sel, mics, track);

@@ -2,7 +2,7 @@ import { CONFIG } from './config';
 import { saveFile } from './save';
 import { renderChart } from './chart';
 import { LevelGuide } from './guide';
-import { goneDevices, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
+import { goneDevices, isBuiltinMic, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
 import { SessionAudio } from './engine';
 import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
@@ -61,6 +61,8 @@ export interface Journal {
   referenceVolume: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
+  /** Любой выдох раньше эталона — сбой (нет в журналах до 28.12.2026: допуск в обе стороны) */
+  earlyFails?: boolean;
   /** Допуск подстраивался по лучшим выдохам (с 28.12.2026) */
   toleranceAdapt?: ToleranceAdapt;
   /** Допуск подстраивался по этим шагам; только в журналах 24–27.12.2026. Нет обоих полей: постоянный */
@@ -193,6 +195,9 @@ async function openMic(deviceId?: string) {
   const track = await openMicFor(audio, $<HTMLSelectElement>('micSelect'), deviceId);
   const devs = await navigator.mediaDevices.enumerateDevices();
   $('micWarn').hidden = looksLikeHeadset(track.label);
+  $('micWarn').textContent = isBuiltinMic(track.label)
+    ? `Дыхание слушает встроенный микрофон: с ним звук в беспроводных наушниках чище. Сядьте так, чтобы микрофон был близко ко рту — лучше всего в ${CONFIG.micDistanceCm} см.`
+    : 'В названии микрофона нет признаков гарнитуры. Проверьте, что выбран нужный микрофон.';
   $('procWarn').hidden = !micProcessed(track.getSettings());
   $('macHint').hidden = !/Macintosh/.test(navigator.userAgent);
   if (audio.canChooseOutput) {
@@ -301,7 +306,7 @@ class LiveSession {
     const a = this.a, p = this.p;
     const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
     const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceAdapt: CONFIG.toleranceAdapt };
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, lagSec: 0 }, true, true);
+    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, earlyFails: true, lagSec: 0 }, true, true);
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -721,6 +726,7 @@ class LiveSession {
       deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,
       toleranceSec: this.core.scorer.toleranceSec,
+      earlyFails: this.core.scorer.earlyFails,
       toleranceAdapt: this.core.scorer.toleranceAdapt ?? undefined,
       lagSec: this.core.scorer.lagSec,
       noiseAdapt: this.core.noiseAdapt,
@@ -829,7 +835,7 @@ function showSummary(core: SessionCore, j: Journal, replay: null | { matches: bo
   // Когда темп меняется каждый цикл, отметки смен только закрывают график; нужны старым журналам.
   const everyCycle = main.length > 0 && main.every((c) => c.tempoChange);
   const changes = everyCycle ? [] : core.scorer.cycles.filter((c) => c.tempoChange).map((c) => ({ t: c.start, kind: c.tempoChange! }));
-  renderChart($('chart'), results, changes, from, to, core.scorer.toleranceSec);
+  renderChart($('chart'), results, changes, from, to, core.scorer.toleranceSec, core.scorer.earlyFails);
   const rm = $('replayMatch');
   rm.hidden = !replay;
   if (replay) {

@@ -46,6 +46,8 @@ export interface CycleResult {
 export interface ScorerOptions {
   windowSec?: number;
   toleranceSec?: number;
+  /** Любой выдох раньше эталона — «поспешил», допуск действует только на опоздание. Не задано — допуск в обе стороны (журналы до 28.12.2026) */
+  earlyFails?: boolean;
   /** Допуск подстраивается по лучшим выдохам человека, начиная с toleranceSec (см. CONFIG.toleranceAdapt) */
   toleranceAdapt?: ToleranceAdapt;
   /** Журналы до 28.12.2026: допуск подстраивается по этим шагам, от широкого к узкому; начинаем с первого. Не задано — постоянный toleranceSec */
@@ -72,10 +74,11 @@ export class Scorer {
   /** Начальный допуск */
   readonly toleranceSec: number;
   readonly toleranceSteps: readonly number[] | null;
+  readonly earlyFails: boolean;
   readonly toleranceAdapt: ToleranceAdapt | null;
   /** Допуск сейчас, если он подстраивается по лучшим выдохам */
   private adaptedSec: number;
-  /** Отклонения с последней смены допуска: выдохи точнее него и сбои подряд, с */
+  /** С последней смены допуска: выдохи точнее него и сбои подряд («поспешил» — с минусом), с */
   private better: number[] = [];
   private misses: number[] = [];
   private step = 0;
@@ -116,6 +119,7 @@ export class Scorer {
     this.windowSec = o.windowSec ?? CONFIG.windowSec;
     this.toleranceSteps = o.toleranceSteps ?? null;
     this.toleranceSec = this.toleranceSteps?.[0] ?? o.toleranceSec ?? CONFIG.toleranceSec;
+    this.earlyFails = o.earlyFails ?? false;
     this.toleranceAdapt = o.toleranceAdapt ?? null;
     this.adaptedSec = this.toleranceSec;
     this.lagSec = o.lagSec ?? 0;
@@ -172,7 +176,7 @@ export class Scorer {
     // Окна соседних циклов не пересекаются, поэтому ближайший цикл — это и цикл, в окне которого выдох.
     if (this.results.has(best.id)) return null;
     const dev = start - this.target(best);
-    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec ? 'ok' : dev < 0 ? 'early' : 'late';
+    const outcome: Outcome = Math.abs(dev) <= this.currentToleranceSec && !(this.earlyFails && dev < 0) ? 'ok' : dev < 0 ? 'early' : 'late';
     const r = this.decide({
       cycleId: best.id,
       outcome,
@@ -206,23 +210,27 @@ export class Scorer {
 
   /**
    * Допуск по лучшим выдохам: несколько выдохов точнее допуска (можно не подряд) — допуск = худший из них;
-   * сбои подряд — допуск = лучший из них, не шире начального. Выдох раньше эталона — скорее угадан, допуск не сужает.
+   * сбои подряд — допуск = лучший из опозданий среди них, не шире начального. «Поспешил» — тоже сбой, но на сколько
+   * расширить, не говорит: если поспешили все, допуск прежний. После смены допуска счёт начинается заново.
    * Нерасслышанные циклы ничего не меняют.
    */
   private adaptToBest(r: CycleResult, a: ToleranceAdapt) {
     if (!r.scored || r.deviation === null) return;
-    const off = Math.abs(r.deviation);
-    let to: number;
+    const dev = r.deviation;
+    let to = this.adaptedSec;
     if (r.outcome === 'ok') {
       this.misses = [];
-      if (r.deviation < 0 || off >= this.adaptedSec) return;
-      this.better.push(off);
+      if (dev < 0 || dev >= this.adaptedSec) return;
+      this.better.push(dev);
       if (this.better.length < a.tightenAfter) return;
       to = Math.max(...this.better);
     } else {
-      this.misses.push(off);
+      this.misses.push(dev);
       if (this.misses.length < a.loosenAfter) return;
-      to = Math.min(this.toleranceSec, ...this.misses);
+      const late = this.misses.filter((d) => d > 0);
+      this.misses = [];
+      if (!late.length) return;
+      to = Math.min(this.toleranceSec, ...late);
     }
     this.adaptedSec = to;
     this.better = [];
