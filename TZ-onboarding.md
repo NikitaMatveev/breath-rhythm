@@ -12,7 +12,19 @@
 3. **Подключены проводные наушники, а браузер включил встроенный микрофон — оставить встроенный.** Так и работает, менять не нужно.
 4. **Браузер сам включил микрофон проводных наушников, а встроенный есть — переходить на встроенный** (решено 29.12.2026). Сейчас остаётся микрофон наушников.
    USB-микрофон, включённый браузером, при этом тоже уступает встроенному; сменить можно на экране перед началом.
-5. **Узнавать встроенный микрофон на Android.** Сейчас по названию узнаются только iPhone и iPad. Названия взять с живого телефона.
+5. **Узнавать больше встроенных микрофонов по названию**, чтобы реже спрашивать человека. Не узнали — сразу даём выбрать (раздел 2).
+
+   | Устройство | Названия | Сейчас |
+   |---|---|---|
+   | iPhone, iPad | iPhone / iPad Microphone | узнаём |
+   | Mac | MacBook … Microphone, iMac Microphone, Built-in Microphone | узнаём |
+   | Windows | Microphone Array (…), Internal Microphone (…) | узнаём |
+   | Windows | Digital Microphone (…) | добавить |
+   | Android, Chrome | Speakerphone, Headset earpiece — сам телефон | добавить; «Headset earpiece» сейчас ошибочно считается гарнитурой |
+   | Android, Chrome | Wired headset, Bluetooth headset, USB audio — не встроенные | учесть |
+   | Windows | Microphone (Realtek …) — и встроенный, и разъём для гарнитуры | не угадываем, спрашиваем |
+
+   Названия Android — из исходного кода Chrome в выдержках поиска, на живом телефоне не проверены. Там же проверить, не уводит ли выбор «Speakerphone» звук из наушников в динамик.
 
 ## 2. Подготовка
 
@@ -28,18 +40,20 @@
 5. «Put on your headphones to begin» — длительность 1–20 минут, «Set your volume low for now. You can adjust it once we begin», мелко микрофон и наушники
    (наушники — только если браузер даёт выбрать) [Begin practice]. Когда подключились наушники, списки обновляются, а микрофон остаётся выбранным.
 
+Уточнено:
+- на последнем экране выход — перейти на телефон или ноутбук, кнопок нет.
+
 Предложено, ждёт подтверждения:
 - после «Try again» — та же проверка микрофона, что и после первого разрешения, а не сразу шаг 5;
-- вопрос шага 4 — «Which mic can Whoo use?», последний вариант — «I only have wireless headphones»;
-- список после шага 4 пропускать, если подходит только один микрофон;
-- микрофонов нет совсем — сразу последний экран; на нём совет подключить микрофон или проводные наушники и кнопки «Check again» и «Back»;
-- «Change mic» в подсказке «Can't hear your breath».
+- выбрали Wireless headphones, а в списке есть и другие микрофоны (кроме узнанных беспроводных) — сначала «Is one of these your computer's microphone?» [список] [No]; последний экран — после «No» или если других нет;
+- список после шага 4 не показывать, если в нём один микрофон: берём его сами.
 
 ## 3. Разогрев
 
 1. «Follow my breathing rhythm. Adjust the volume until it's comfortable» — первые 2 дыхания; Whoo начинает тихо и доходит до обычной громкости.
 2. «Exhale through pursed lips so I can hear your breath» — полоска громкости с целью.
    - Не слышно: «Can't hear your breath». Микрофон на проводе — «Bring the mic closer to your mouth—try sliding the cord adjuster up», другой — «Move closer to the mic».
+     Ниже, мелко, как дополнительная подсказка — «Change mic».
    - Шумно: «It's a bit too noisy here. Try moving to a quieter spot or reducing background noise». Стихло — продолжаем сами, отдельной проверки тишины нет.
 3. «You're doing great!»
 4. «If you lose my rhythm, I'll play this sound» — сигнал дважды, пауза 2 с.
