@@ -1,0 +1,59 @@
+@import './landing.css';
+
+/* Экраны короткие, но на маленьком телефоне боком могут не поместиться — тогда прокручиваются */
+.js main { touch-action: auto; }
+.js section {
+  justify-content: safe center; overflow-y: auto;
+  padding: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
+}
+/* Внизу место для «Stop» */
+.js .live section { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+/* Короче, чем на лендинге: здесь ждут ответа на нажатие */
+.js section.on {
+  transition: opacity 1s ease-out 0.25s, transform 1s ease-out 0.25s, filter 0.8s ease-out 0.25s;
+}
+.js section.still { transition: none; }
+h1:focus { outline: none; }
+section > .small { font-size: 1rem; }
+section > .small + .small { margin-top: 0.4em; }
+section > .sub + .small, section > .bar + .small { margin-top: 1.6em; }
+
+button.btn { background: none; font-family: inherit; cursor: pointer; }
+button.btn.filled { background: var(--fg); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.choices { flex-direction: column; align-items: stretch; width: min(100%, 26em); }
+.choices .btn { white-space: normal; font-weight: 350; }
+.choices b { font-weight: 550; }
+#stop { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); }
+
+/* Список — строка текста; открывается системный выбор */
+.pick { display: inline-flex; align-items: baseline; justify-content: center; gap: 0.3em; max-width: 100%; }
+.pick select {
+  appearance: none; -webkit-appearance: none; field-sizing: content; min-width: 0; max-width: 100%;
+  padding: 0.35em 1.1em 0.35em 0.1em; border: 0; border-bottom: 1px solid currentColor; border-radius: 0;
+  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 0.45em center / 0.32em 0.32em no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 50%) right 0.15em center / 0.32em 0.32em no-repeat;
+  color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer;
+}
+.pick option { background: var(--bg); color: var(--fg); }
+section > .minutes { margin-top: 0.8em; font-size: clamp(1.125rem, 1rem + 1vw, 1.75rem); }
+
+.bar { position: relative; width: min(18em, 80%); height: 8px; margin-top: clamp(20px, 5vh, 36px); border-radius: 999px; background: color-mix(in srgb, var(--fg) 18%, transparent); }
+.bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--fg) 55%, transparent); }
+.bar i.good { background: #6f9a80; }
+.bar b { position: absolute; top: -5px; width: 2px; height: 18px; margin-left: -1px; background: var(--fg); }
+
+/* Телефон боком */
+@media (max-height: 400px) {
+  .js section { padding-top: 12px; padding-bottom: 12px; }
+  .js .live section { padding-bottom: 76px; }
+  #stop { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .buttons { gap: 8px; margin-top: 12px; }
+  .btn { padding-block: 0.5em; }
+  section > .minutes, section > .sub { margin-top: 0.4em; }
+  section > .sub + .small, section > .bar + .small { margin-top: 0.6em; }
+  section > .small + .small { margin-top: 0; }
+}
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .js section, .js section.on { transition: opacity 0.3s; } }

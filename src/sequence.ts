@@ -16,6 +16,15 @@ export function newSeed(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0];
 }
 
+/**
+ * Сколько выдохов эталона прозвучит после «закройте глаза» до начала тренировки. Отдельный генератор:
+ * внутри planSession лишнее число сдвинуло бы последовательность у прежних зёрен.
+ */
+export function closeEyesExhales(seed: number): number {
+  const { closeEyesMin: a, closeEyesMax: b } = CONFIG.practice;
+  return a + Math.floor(rng(seed ^ 0x5eed)() * (b - a + 1));
+}
+
 export interface PlannedCycle {
   index: number;
   phase: 'warmup' | 'main';

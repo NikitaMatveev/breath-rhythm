@@ -7,7 +7,10 @@ import { Scorer, type ScoreCycle, type ScorerOptions, type ToleranceAdapt } from
 /** События, которые влияют на оценку и не выводятся из звука. В журнале, с меткой at — время последнего обработанного шага уровня. */
 export type CoreEvent =
   | { at: number; type: 'cycle'; cycle: ScoreCycle & { phase: 'warmup' | 'main' } }
-  | { at: number; type: 'calib'; from: number }
+  /** minExhales — сколько выдохов нужно; нет поля — warmupMinExhales (index.html и все старые журналы) */
+  | { at: number; type: 'calib'; from: number; minExhales?: number }
+  /** Человек или программа сменили микрофон: прежние уровни и порог больше не годятся */
+  | { at: number; type: 'mic' }
   | { at: number; type: 'pause'; reason: string }
   | { at: number; type: 'resume' }
   | { at: number; type: 'stop' };
@@ -110,10 +113,15 @@ export class SessionCore {
    * В оценку и журнал не идёт — только чтобы сразу сказать человеку, слышно его или нет.
    */
   heardCheck(from: number, to: number): { ok: boolean; exhales: number; marginDb: number } {
+    const { starts, marginDb } = this.listen(from, to);
+    return { ok: starts.length >= CONFIG.heardCheckMinExhales && marginDb >= CONFIG.calibMinMarginDb, exhales: starts.length, marginDb };
+  }
+
+  /** Начала звуков, похожих на выдох, на отрезке [from, to) и зазор над фоном — с порогом по этому же отрезку. */
+  listen(from: number, to: number): { starts: number[]; marginDb: number } {
     const l = { hopSec: this.hop / this.sampleRate, t: Float64Array.from(this.t), db: Float64Array.from(this.db) };
     const calib = calibrate(l, from, to);
-    const exhales = detect(sliceLevels(l, from, to), calib.thresholdDb).length;
-    return { ok: exhales >= CONFIG.heardCheckMinExhales && calib.marginDb >= CONFIG.calibMinMarginDb, exhales, marginDb: calib.marginDb };
+    return { starts: detect(sliceLevels(l, from, to), calib.thresholdDb), marginDb: calib.marginDb };
   }
 
   /**
@@ -136,7 +144,7 @@ export class SessionCore {
         const l = { hopSec: this.hop / this.sampleRate, t: Float64Array.from(this.t), db: Float64Array.from(this.db) };
         const calib = calibrate(l, e.from, to);
         const exhales = detect(sliceLevels(l, e.from, to), calib.thresholdDb).length;
-        const ok = exhales >= CONFIG.warmupMinExhales && calib.marginDb >= CONFIG.calibMinMarginDb;
+        const ok = exhales >= (e.minExhales ?? CONFIG.warmupMinExhales) && calib.marginDb >= CONFIG.calibMinMarginDb;
         const d: CalibDecision = { ok, calib, exhales, from: e.from, to };
         this.calibs.push(d);
         if (ok) {
@@ -146,6 +154,15 @@ export class SessionCore {
         }
         return d;
       }
+      case 'mic':
+        this.t = [];
+        this.db = [];
+        this.toMeasure = [];
+        this.loud = [];
+        this.base = null;
+        this.detector = null;
+        this.thresholdDb = null;
+        return;
       case 'pause':
         this.paused = true;
         this.toMeasure = [];

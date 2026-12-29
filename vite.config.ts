@@ -13,6 +13,7 @@ export default defineConfig({
         sounds: resolve(__dirname, 'sounds.html'),
         label: resolve(__dirname, 'label.html'),
         landing: resolve(__dirname, 'landing/index.html'),
+        practice: resolve(__dirname, 'practice/index.html'),
       },
     },
   },

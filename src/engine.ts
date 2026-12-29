@@ -1,3 +1,4 @@
+import { CONFIG } from './config';
 import workletUrl from './level-worklet.ts?worker&url';
 
 type Ctx = AudioContext & { setSinkId?: (id: string) => Promise<void> };
@@ -58,6 +59,17 @@ export class SessionAudio {
     this.source.connect(this.node);
     this.track = this.stream.getAudioTracks()[0];
     return this.track;
+  }
+
+  /**
+   * Разбудить звук и микрофон: пока человек был в другом приложении, iPhone их усыпляет, и сами они не просыпаются.
+   * Вызывать из нажатия кнопки, иначе Safari не разрешит звук.
+   */
+  async wake(reopenMic: () => Promise<unknown>) {
+    await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, CONFIG.audioWakeWaitSec * 1000))]);
+    const t = this.track;
+    if (!t || t.readyState !== 'live' || t.muted) await reopenMic();
+    if (this.ctx.state !== 'running') throw new Error('звук не включился. Обновите страницу и разрешите микрофон ещё раз.');
   }
 
   closeMic() {
