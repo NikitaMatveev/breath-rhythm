@@ -1,10 +1,9 @@
 import { CONFIG } from './config';
 import { saveFile } from './save';
 import { renderChart } from './chart';
-import { LevelGuide } from './guide';
-import { goneDevices, isBuiltinMic, micChoice, type MicChoice, listAudioDevices, looksLikeHeadset, micErrorText, micProcessed, openMicFor, type AudioDevice } from './devices';
+import { LiveBase, type Alert, type DeviceChange, type DeviceTrouble, type MicState } from './live';
+import { isBuiltinMic, micChoice, type MicChoice, looksLikeHeadset, micErrorText, micProcessed, openMicFor } from './devices';
 import { SessionAudio } from './engine';
-import { newSeed, planSession, type PlannedCycle } from './sequence';
 import { SessionCore, replay, type CoreEvent, type CalibDecision } from './session-core';
 import { summarize, type CycleResult, type ScoreCycle, type ToleranceAdapt } from './scoring';
 import { customParams, encode } from './lab-sound';
@@ -27,23 +26,6 @@ const LS = {
 };
 
 // ---------- журнал ----------
-/** Что браузер сообщает о микрофоне */
-interface MicState {
-  at: number;
-  label: string;
-  state: string;
-  muted: boolean;
-  sampleRate?: number;
-  processed: boolean;
-}
-
-interface DeviceChange {
-  at: number;
-  devices: string[];
-  microphone: string;
-  action: string;
-}
-
 export interface Journal {
   app: 'breath-rhythm';
   version: 2;
@@ -129,9 +111,8 @@ let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
   const mobile = /Android|iPhone|iPad|Mobile/.test(ua);
   const chrome = /Chrome\//.test(ua) && !/Edg\/|OPR\/|YaBrowser|SamsungBrowser/.test(ua);
   const w = $('browserWarn');
-  if (mobile) w.textContent = 'Телефоны не поддерживаются: нужен компьютер с Chrome и проводными наушниками.';
-  else if (!chrome) w.textContent = 'Приложение сделано для Chrome на компьютере. В этом браузере работа не гарантирована.';
-  w.hidden = !mobile && chrome;
+  w.textContent = 'Приложение сделано для Chrome на компьютере. В этом браузере работа не гарантирована.';
+  w.hidden = mobile || chrome;
 }
 $('micDist').textContent = CONFIG.micDistanceCm;
 
@@ -248,17 +229,8 @@ async function openMic(deviceId?: string) {
 $('micSelect').addEventListener('change', (e) => openMic((e.target as HTMLSelectElement).value));
 $('outSelect').addEventListener('change', (e) => audio?.setOutput((e.target as HTMLSelectElement).value).catch((err) => alert(String(err))));
 
-/**
- * Разбудить звук и микрофон: пока человек был в другом приложении, iPhone их усыпляет, и сами они не просыпаются.
- * Вызывать из нажатия кнопки, иначе Safari не разрешит звук.
- */
-async function wakeAudio() {
-  const { ctx } = audio!;
-  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, CONFIG.audioWakeWaitSec * 1000))]);
-  const t = audio!.track;
-  if (!t || t.readyState !== 'live' || t.muted) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
-  if (ctx.state !== 'running') throw new Error('звук не включился. Обновите страницу и разрешите микрофон ещё раз.');
-}
+const selectedMic = () => $<HTMLSelectElement>('micSelect').value || undefined;
+const wakeAudio = () => audio!.wake(() => openMic(selectedMic()));
 
 /**
  * Прослушивание совсем без микрофона (отладка): свой звуковой движок и режим «только воспроизведение». Просто закрыть микрофон мало:
@@ -357,71 +329,40 @@ function showNotice(text: string | null) {
 }
 
 // ---------- живая сессия ----------
-type Meta = { phase: 'warmup' | 'main'; tempoChange: PlannedCycle['tempoChange']; scored: boolean; item?: PlannedCycle; firstMain?: boolean };
-
-class LiveSession {
-  core!: SessionCore;
-  events: CoreEvent[] = [];
-  state: 'warmup' | 'main' | 'paused' | 'done' = 'warmup';
-  zeroCtx = 0;
-  seed = newSeed();
-  mainQueue: PlannedCycle[];
+class LiveSession extends LiveBase {
   warmLeft: number;
   extended = false;
-  aborted = false;
-  meta: Meta | null = null;
-  cycleId = 0;
   unscoredLeft = 0;
-  scheduledMain: { item: PlannedCycle; start: number }[] = [];
-  lastEnd = 0;
-  endRec: number | null = null;
-  warmStartRec: number | null = null;
-  wakeLock: WakeLockSentinel | null = null;
-  /** Подсказка с сигналами: 3 сигнала — ждём — 3 сигнала — ждём — если не исправилось, стоп (когда stopMessage задан) */
-  alert: { text: string; stopMessage: string | null; t0: number; series: number; inNotice: boolean; showGuide: boolean } | null = null;
   /** Вступительные надписи: таймеры, слышно ли дыхание, следующая проверка (время записи) */
   introTimers: number[] = [];
   heardOk = false;
   nextHeardCheck: number | null = null;
   introDone = false;
-  readonly guide = new LevelGuide();
   /** Порог посчитан в конце разогрева; дальше разогрев может продлеваться, только чтобы досказать надписи */
   calibOk = false;
   heardCount = 0;
   frozenRemain = 0;
-  readonly micLog: MicState[] = [];
-  private nextMicCheck = 0;
-  readonly deviceLog: DeviceChange[] = [];
-  /** Устройства и микрофон, с которыми занятие началось (или продолжилось после паузы) */
-  private devices: AudioDevice[] = [];
-  private micLabel = '';
-  private micReopens = 0;
-  private checkingDevices = false;
-  private checkDevicesAgain = false;
 
   constructor(
-    private a: SessionAudio,
-    private p: BreathPlayer,
-    private b: Beeper,
+    a: SessionAudio,
+    p: BreathPlayer,
+    b: Beeper,
     /** Микрофон, выбранный в списке на старте */
     private micId: string | undefined,
   ) {
     const sp = CONFIG.sharpness[sharp];
-    const plan = planSession(this.seed, { warmupSec: CONFIG.warmupSec, mainSec: minutes * 60, stepMin: sp.stepMin, stepMax: sp.stepMax });
-    this.warmLeft = plan.filter((c) => c.phase === 'warmup').length;
-    this.mainQueue = plan.filter((c) => c.phase === 'main');
-  }
-
-  private log(e: CoreEvent) {
-    this.events.push(e);
-    return this.core.apply(e);
+    const scoring = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceAdapt: CONFIG.toleranceAdapt };
+    super(a, p, b, { minutes, stepMin: sp.stepMin, stepMax: sp.stepMax, record: debug, scoring });
+    this.warmLeft = this.warmPlanned;
   }
 
   async start() {
-    const a = this.a, p = this.p;
-    const hop = Math.round(CONFIG.meterHopSec * a.ctx.sampleRate);
-    const tol = debug && fixedTolerance !== null ? { toleranceSec: fixedTolerance } : { toleranceAdapt: CONFIG.toleranceAdapt };
-    this.core = new SessionCore(hop, a.ctx.sampleRate, { ...tol, earlyFails: true, lagSec: 0 }, true, true);
+    await this.begin(() => this.listenResults());
+    this.startIntro();
+    await this.keepAwake();
+  }
+
+  private listenResults() {
     this.core.scorer.onResult = (r) => {
       if (r.scored && (r.outcome === 'early' || r.outcome === 'late')) this.b.play();
     };
@@ -440,26 +381,9 @@ class LiveSession {
         'Сессия остановлена: дыхание не было слышно. Проверьте, что выбран микрофон проводных наушников, пульт — у подбородка в 5–10 см от рта, и выдыхайте ртом.',
       );
     };
-    a.onLevel = (i, rms) => this.onLevel(i, rms);
-    await this.rememberDevices();
-    this.zeroCtx = await a.start({ hopSec: CONFIG.meterHopSec, hpHz: CONFIG.detectorHpHz, lpHz: CONFIG.detectorLpHz, sections: CONFIG.hpSections, record: debug });
-
-    p.stop();
-    this.b.cancel();
-    p.lookaheadSec = 1.5;
-    p.nextCycleLen = () => this.nextLen();
-    p.onCycle = (c) => this.onCycle(c);
-    p.onFinished = (endCtx) => (this.endRec = endCtx - this.zeroCtx);
-    p.start(a.ctx.currentTime + 0.4);
-    this.startIntro();
-    try {
-      this.wakeLock = await navigator.wakeLock?.request('screen');
-    } catch {
-      /* не критично */
-    }
   }
 
-  private nextLen(): number | null {
+  protected nextLen(): number | null {
     if (this.aborted) return null;
     if (this.warmLeft > 0) {
       this.warmLeft--;
@@ -513,136 +437,44 @@ class LiveSession {
     return item.lengthSec;
   }
 
-  private onCycle(c: CycleInfo) {
-    const m = this.meta!;
-    const start = c.start - this.zeroCtx;
-    if (this.warmStartRec === null) this.warmStartRec = start;
-    const cycle = {
-      id: this.cycleId++,
-      start,
-      exhaleStart: c.exhaleStart - this.zeroCtx,
-      lengthSec: c.end - c.start,
-      tempoChange: m.phase === 'main' ? m.tempoChange : null,
-      scored: m.scored,
-      phase: m.phase,
-    };
-    this.log({ at: this.core.lastT, type: 'cycle', cycle });
-    this.lastEnd = c.end - this.zeroCtx;
-    if (m.item) this.scheduledMain.push({ item: m.item, start });
-    if (m.firstMain) playChime(this.a.ctx, c.start - 0.05);
+  protected onCycle(c: CycleInfo) {
+    const cycle = super.onCycle(c);
+    if (this.meta!.firstMain) playChime(this.a.ctx, c.start - 0.05);
+    return cycle;
   }
 
-  /** Раз в секунду: не сменился ли микрофон. Телефон может переключить его сам. */
-  private checkMic() {
-    if (this.core.lastT < this.nextMicCheck) return;
-    this.nextMicCheck = this.core.lastT + 1;
-    const t = this.a.track;
-    if (!t) return;
-    const s = t.getSettings();
-    const now: MicState = { at: this.core.lastT, label: t.label, state: t.readyState, muted: t.muted, sampleRate: s.sampleRate, processed: micProcessed(s) };
-    const last = this.micLog[this.micLog.length - 1];
-    if (last && JSON.stringify({ ...last, at: 0 }) === JSON.stringify({ ...now, at: 0 })) return;
-    this.micLog.push(now);
+  protected onMicLogged() {
     if (debug) $('runMic').textContent = `Микрофон: ${this.micLog.map((m) => `${m.label || 'без названия'}${m.muted ? ' (молчит)' : ''}`).join(' → ')}`;
   }
 
-  private async rememberDevices() {
-    this.micLabel = this.a.track?.label ?? '';
-    this.devices = await listAudioDevices();
+  protected reopenMic() {
+    return openMic(this.micId);
   }
 
-  /**
-   * Браузер сообщил о смене устройств или микрофон отключился. Само событие ничего не значит: на iPhone оно приходит и оттого,
-   * что мы переключили микрофон. Останавливаемся, только если пропало устройство или нужный микрофон не вернуть.
-   */
-  async devicesChanged() {
-    if (this.checkingDevices) {
-      this.checkDevicesAgain = true;
-      return;
-    }
-    this.checkingDevices = true;
-    try {
-      do {
-        this.checkDevicesAgain = false;
-        await this.checkDevices();
-      } while (this.checkDevicesAgain);
-    } finally {
-      this.checkingDevices = false;
-    }
+  protected onTrouble(t: DeviceTrouble) {
+    if (t.kind === 'gone') this.pause(t.device.label ? `отключилось или сменилось устройство «${t.device.label}»` : 'сменилось аудиоустройство');
+    else this.pause(t.kind === 'micEnded' ? 'микрофон отключился' : `микрофон переключился на «${t.label}»`);
   }
 
-  private get running() {
-    return this.state === 'warmup' || this.state === 'main';
+  protected onAlert(al: Alert | null) {
+    if (!al || al.inNotice) showNotice(al?.text ?? null);
   }
 
-  private async checkDevices() {
-    if (!this.running) return;
-    let now = await listAudioDevices();
-    let gone = goneDevices(this.devices, now);
-    if (gone.length) {
-      await new Promise((r) => setTimeout(r, CONFIG.deviceGoneWaitSec * 1000));
-      now = await listAudioDevices();
-      gone = goneDevices(this.devices, now);
-    }
-    if (!this.running) return;
-    const track = this.a.track;
-    const log = (action: string) =>
-      this.deviceLog.push({ at: this.core.lastT, devices: now.map((d) => `${d.kind}: ${d.label}`), microphone: track?.label ?? '', action });
-    if (gone.length) {
-      log('стоп: пропало устройство');
-      this.pause(gone[0].label ? `отключилось или сменилось устройство «${gone[0].label}»` : 'сменилось аудиоустройство');
-      return;
-    }
-    const ended = !track || track.readyState !== 'live';
-    if (!ended && track.label === this.micLabel) {
-      log('продолжаем');
-      return;
-    }
-    if (this.state === 'main' || this.micReopens >= CONFIG.micReopenTries) {
-      log('стоп: микрофон');
-      this.pause(ended ? 'микрофон отключился' : `микрофон переключился на «${track.label}»`);
-      return;
-    }
-    // разогрев: сами возвращаем нужный микрофон; пока он открывается, в запись идёт тишина, часы не сбиваются
-    log('включаем микрофон заново');
-    this.micReopens++;
-    try {
-      await openMic(this.micId);
-    } catch {
-      this.pause('микрофон отключился');
-      return;
-    }
-    this.checkDevicesAgain = true;
+  protected onAlertStop(message: string) {
+    this.finish(true, message);
   }
 
-  private onLevel(i: number, rms: number) {
-    this.core.frame(i, rms);
-    this.checkMic();
+  protected onFrame() {
     // любой распознанный выдох — дыхание снова слышно
     if (this.core.detections.length !== this.heardCount) {
       this.heardCount = this.core.detections.length;
-      if (this.alert?.stopMessage) this.clearAlert();
+      if (this.alert?.stop) this.clearAlert();
     }
-    if (this.warmStartRec !== null && this.core.lastT >= this.warmStartRec + CONFIG.calibSkipSec)
-      this.guide.push(this.core.lastT, this.core.db[this.core.db.length - 1], this.core.thresholdDb);
+    this.pushGuide();
     this.tickBetter();
     this.tickHeard();
     this.tickAlert();
-    if (this.state === 'main' && this.endRec !== null && this.core.lastT >= this.endRec + 0.7) this.finish(false);
-  }
-
-  /** inNotice = false: текст уже стоит в надписях экрана, отдельная подсказка не нужна — только сигналы. */
-  /** showGuide = false: при шуме полоска не поможет — выдохнуть громче мало. */
-  private startAlert(text: string, stopMessage: string | null, inNotice = true, showGuide = true) {
-    if (this.alert || this.state === 'done' || this.state === 'paused') return;
-    this.alert = { text, stopMessage, t0: this.core.lastT, series: 1, inNotice, showGuide };
-    if (inNotice) showNotice(text);
-    this.beepSeries();
-  }
-
-  private clearAlert() {
-    this.alert = null;
-    showNotice(null);
+    if (this.played) this.finish(false);
   }
 
   // ---------- вступительные надписи и проверка «слышно ли» ----------
@@ -682,7 +514,7 @@ class LiveSession {
   /** Выдох дошёл до отметки — сразу говорим об этом, не дожидаясь проверки. */
   private tickBetter() {
     const al = this.alert;
-    if (!al || al.stopMessage || this.guide.lastGoodAt <= al.t0) return;
+    if (!al || al.stop || this.guide.lastGoodAt <= al.t0) return;
     this.clearAlert();
     if (!this.heardOk) this.setText(CONFIG.intro.better);
   }
@@ -706,32 +538,11 @@ class LiveSession {
     }
   }
 
-  private beepSeries() {
-    const now = this.a.ctx.currentTime + 0.02;
-    for (let k = 0; k < CONFIG.alertBeeps; k++) this.b.play(now + k * CONFIG.alertBeepGapSec);
-  }
-
-  /** Время по часам записи: серия, ожидание, вторая серия, ожидание, стоп. */
-  private tickAlert() {
-    const al = this.alert;
-    if (!al) return;
-    const period = (CONFIG.alertBeeps - 1) * CONFIG.alertBeepGapSec + CONFIG.beepSec + CONFIG.alertWaitSec;
-    const elapsed = this.core.lastT - al.t0;
-    if (al.series < CONFIG.alertSeries && elapsed >= al.series * period) {
-      al.series++;
-      this.beepSeries();
-    } else if (al.series >= CONFIG.alertSeries && elapsed >= al.series * period && al.stopMessage) {
-      const msg = al.stopMessage;
-      this.clearAlert();
-      this.finish(true, msg);
-    }
-  }
-
   remaining(): number {
     if (this.state === 'paused') return this.frozenRemain;
     const now = this.a.ctx.currentTime - this.zeroCtx;
     const queued = this.warmLeft * CONFIG.warmupCycleSec + this.mainQueue.reduce((s, c) => s + c.lengthSec, 0);
-      return Math.max(0, this.lastEnd - now) + queued;
+    return Math.max(0, this.lastEnd - now) + queued;
   }
 
   pause(reason: string) {
@@ -762,7 +573,7 @@ class LiveSession {
     try {
       await wakeAudio();
       // тот же микрофон, что выбран на старте, а не системный по умолчанию
-      if (this.a.track?.label !== this.micLabel) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+      if (this.a.track?.label !== this.micLabel) await openMic(selectedMic());
     } catch (e) {
       $('pauseReason').textContent = startErrorText(e);
       return;
@@ -779,11 +590,7 @@ class LiveSession {
     this.state = 'main';
     this.p.lookaheadSec = CONFIG.scheduleLookaheadSec;
     this.p.start(this.a.ctx.currentTime + 0.5);
-    try {
-      this.wakeLock = await navigator.wakeLock?.request('screen');
-    } catch {
-      /* не критично */
-    }
+    await this.keepAwake();
   }
 
   async stopPressed() {
@@ -795,15 +602,9 @@ class LiveSession {
     this.finish(true);
   }
 
-  private async teardown() {
-    this.aborted = true;
-    this.state = 'done';
-    this.p.stop();
-    this.a.onLevel = () => {};
-    this.clearAlert();
+  protected async teardown() {
     this.stopIntro();
-    const chunks = await this.a.stop();
-    this.wakeLock?.release().catch(() => {});
+    const chunks = await super.teardown();
     live = null;
     return chunks;
   }
@@ -878,7 +679,7 @@ $('btnStart').addEventListener('click', async () => {
     await wakeAudio();
     // телефон мог сменить микрофон уже после выбора: в списке один, а работает другой
     const chosen = $<HTMLSelectElement>('micSelect').selectedOptions[0]?.text;
-    if (audio.track?.label && chosen && audio.track.label !== chosen) await openMic($<HTMLSelectElement>('micSelect').value || undefined);
+    if (audio.track?.label && chosen && audio.track.label !== chosen) await openMic(selectedMic());
   } catch (e) {
     showStartError(e);
     return;
@@ -888,7 +689,7 @@ $('btnStart').addEventListener('click', async () => {
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
   player.sound = breathSound;
-  live = new LiveSession(audio, player, beeper, $<HTMLSelectElement>('micSelect').value || undefined);
+  live = new LiveSession(audio, player, beeper, selectedMic());
   $('pauseBox').hidden = true;
   $('abortDl').hidden = true;
   showNotice(null);

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f3ee" />
+  <meta name="robots" content="noindex" />
+  <title>Whoo — Practice</title>
+  <script src="/theme.js"></script>
+  <script>document.documentElement.classList.add('js');</script>
+  <link rel="stylesheet" href="/src/practice.css" />
+</head>
+<body>
+<main id="screens"></main>
+<button id="stop" class="btn" type="button" hidden>Stop</button>
+<!-- Смена надписей — для программ чтения с экрана -->
+<p id="say" class="sr" role="status"></p>
+<noscript><p>Whoo needs JavaScript to listen to your breath rhythm.</p></noscript>
+<script type="module" src="/src/practice.ts"></script>
+</body>
+</html>
