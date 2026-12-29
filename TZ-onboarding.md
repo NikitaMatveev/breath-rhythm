@@ -20,11 +20,15 @@
    | Mac | MacBook … Microphone, iMac Microphone, Built-in Microphone | узнаём |
    | Windows | Microphone Array (…), Internal Microphone (…) | узнаём |
    | Windows | Digital Microphone (…) | добавить |
-   | Android, Chrome | Speakerphone, Headset earpiece — сам телефон | добавить; «Headset earpiece» сейчас ошибочно считается гарнитурой |
+   | Android, Chrome | Speakerphone (берём его), Headset earpiece — сам телефон | добавить; «Headset earpiece» сейчас ошибочно считается гарнитурой |
    | Android, Chrome | Wired headset, Bluetooth headset, USB audio — не встроенные | учесть |
    | Windows | Microphone (Realtek …) — и встроенный, и разъём для гарнитуры | не угадываем, спрашиваем |
 
-   Названия Android — из исходного кода Chrome в выдержках поиска, на живом телефоне не проверены. Там же проверить, не уводит ли выбор «Speakerphone» звук из наушников в динамик.
+   Android — по [исходному коду Chrome](https://chromium.googlesource.com/chromium/src/media/+/refs/heads/main/base/android/java/src/org/chromium/media/CommunicationDeviceSelector.java) (29.12.2026):
+   других названий на телефонах нет, они одинаковы на всех моделях и не переводятся. По умолчанию при Bluetooth-наушниках Chrome берёт микрофон наушников, поэтому «Speakerphone» выбираем сами.
+
+   **Проверить на живом Android с беспроводными наушниками:** остаётся ли звук в наушниках, когда выбран «Speakerphone». Chrome на телефоне переключает микрофон и звук парой;
+   касается ли это нашего звука (обработка микрофона у нас выключена), из кода не ясно. Если звук уходит в динамик, на Android беспроводные наушники со встроенным микрофоном не работают.
 
 ## 2. Подготовка
 
