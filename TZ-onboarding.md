@@ -36,14 +36,14 @@
 
 1. «Allow microphone access. Whoo needs your mic to listen to your breath rhythm» [Allow microphone]. Встроенный микрофон узнали — сразу шаг 5.
 2. Доступ не дан: «Microphone access is off. Turn it on for this site in your browser settings, then try again» [Try again].
-3. Телефон, встроенный микрофон не узнали: «Which one is your phone's microphone?» [список].
+3. Телефон, встроенный микрофон не узнали: «Select your phone's microphone» [список].
 4. Компьютер, встроенный микрофон не узнали: «Can you use one of these microphones?» — Device mic (built into your computer), External mic (plugged into your device),
    Wired headphones (mic on the cable), No.
    - Первые три: «Please select your {device mic / external mic / wired headphones}» [список] [Back], затем шаг 5. Узнанных беспроводных микрофонов в списке нет.
      Если в списке один микрофон, экран пропускаем и берём его.
-   - No: «Please switch to a phone or laptop to continue». Кнопок нет.
-5. «Put on your headphones to begin» — длительность 1–20 минут, «Set your volume low for now. You can adjust it once we begin», мелко микрофон и наушники
-   (наушники — только если браузер даёт выбрать) [Begin practice]. Когда подключились наушники, списки обновляются, а микрофон остаётся выбранным.
+   - No: «Whoo needs a mic to hear your breath. Please switch to a phone or laptop to continue». Кнопок нет.
+5. «Put on your headphones» — длительность 1–20 минут, «Start with low volume—adjust anytime», мелко микрофон и наушники
+   (наушники — только если браузер даёт выбрать) [Start practice]. Когда подключились наушники, списки обновляются, а микрофон остаётся выбранным.
 
 «Try again» на шаге 2: доступа всё ещё нет — остаёмся на том же экране.
 
@@ -61,6 +61,14 @@
 3. «You're doing great!»
 4. «If you lose my rhythm, I'll play this sound» — сигнал дважды, пауза 2 с.
 5. «Now close your eyes and follow my breath» — ещё 3–6 выдохов эталона (число случайное), в это время уточняется порог. Потом тренировка начинается без объявления.
+
+Как отличить «не слышно» от «шумно»:
+
+- Фон — уровень звука в тихие моменты за последние 12 с: между выдохами дыхание стихает, а постоянный шум нет. Короткий стук на фон не влияет.
+- Обе подсказки — только если выдохи не слышны (выдох громче фона меньше чем на 8 дБ). Фон громкий — «It's a bit too noisy here», иначе «Can't hear your breath».
+- На тренировке «громкий» = фон громче порога, найденного на разогреве (`isNoisy`, уже работает).
+- На разогреве порога ещё нет — нужна новая граница громкости фона. Подобрать по записям в тихой и шумной комнате на ноутбуке и телефоне.
+- Сомневаемся — показываем «Can't hear your breath»: сесть ближе помогает и при шуме.
 
 ## 4. Тренировка и конец
 
