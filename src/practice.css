@@ -16,10 +16,13 @@
 h1:focus { outline: none; }
 section > .small { font-size: 1rem; }
 section > .small + .small { margin-top: 0.4em; }
-section > .sub + .small, section > .bar + .small { margin-top: 1.6em; }
+section > .minutes + .small, section > .bar + .small, section > .sub + .small { margin-top: 1.6em; }
 
 button.btn { background: none; font-family: inherit; cursor: pointer; }
 button.btn.filled { background: var(--fg); }
+/* Кнопка браузера: шрифт и надпись — его. Полупрозрачную Chrome не даёт нажать */
+microphone.btn { cursor: pointer; border-width: 1px; transition: none; }
+microphone.btn:hover { opacity: 1; }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .choices { flex-direction: column; align-items: stretch; width: min(100%, 26em); }
 .choices .btn { white-space: normal; font-weight: 350; }
@@ -51,7 +54,7 @@ section > .minutes { margin-top: 0.8em; font-size: clamp(1.125rem, 1rem + 1vw, 1
   .buttons { gap: 8px; margin-top: 12px; }
   .btn { padding-block: 0.5em; }
   section > .minutes, section > .sub { margin-top: 0.4em; }
-  section > .sub + .small, section > .bar + .small { margin-top: 0.6em; }
+  section > .minutes + .small, section > .bar + .small, section > .sub + .small { margin-top: 0.6em; }
   section > .small + .small { margin-top: 0; }
 }
 

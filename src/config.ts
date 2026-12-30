@@ -189,7 +189,7 @@ export const CONFIG = {
   // --- Страница /practice/ (на index.html не действует) ---
   practice: {
     /** Длительность тренировки, мин: каждая минута от и до; сначала defaultMinutes */
-    minutesMin: 1,
+    minutesMin: 5,
     minutesMax: 20,
     defaultMinutes: 5,
     /** Первые столько дыханий — «Follow my breathing rhythm», потом просим выдыхать через сжатые губы */
