@@ -28,6 +28,9 @@ let kind: MicKind | null = null;
 let chosen: { id: string; label: string; wired: boolean } | null = null;
 /** Микрофонов не было совсем: разрешение ещё не спрашивали, спросим, когда подключат */
 let needAccess = false;
+/** Доступ запрещён, а не микрофон занят */
+let blocked = false;
+const isBlocked = (e: unknown) => (e as DOMException).name === 'NotAllowedError';
 let mics: Mic[] = [];
 let outs: AudioDevice[] = [];
 /** Название системного вывода, если браузер его сообщает */
@@ -149,7 +152,12 @@ const SCREENS: Record<Screen, () => { title: string; body?: Child[] }> = {
   }),
   denied: () => ({
     title: 'Microphone access is off',
-    body: [sub('Turn it on for this site in your browser settings, then try again.'), row(button('Try again', access, true))],
+    body: BrowserMic && blocked
+      ? [sub('Whoo needs your mic to listen to your breath rhythm'), row(browserMicButton())]
+      : [
+          sub(blocked ? 'If your browser doesn’t ask, open the icon next to the site address and allow the microphone.' : 'Another app may be using it. Close it, then try again.'),
+          row(button(blocked ? 'Allow access' : 'Try again', access, true)),
+        ],
   }),
   phonePick: () => ({ title: 'Select your phone’s microphone', body: [selectMic()] }),
   ask: () => ({
@@ -171,13 +179,13 @@ const SCREENS: Record<Screen, () => { title: string; body?: Child[] }> = {
   ready: () => ({
     title: 'Put on your headphones',
     body: [
+      sub('Start with low volume—adjust anytime.'),
       h('p', 'minutes pick', pick('Duration', minuteItems(), String(minutes), (v) => {
         minutes = Number(v);
         localStorage.setItem(LS_MINUTES, v);
       })),
-      sub('Start with low volume—adjust anytime.'),
       h('p', 'small pick', 'Mic: ', pick('Mic', micItems(readyMics()), chosen?.id ?? '', (id) => use(readyMics().find((m) => m.deviceId === id)!))),
-      !!audio?.canChooseOutput && outs.length > 1 &&
+      !!audio?.canChooseOutput && outs.length > 0 &&
         h('p', 'small pick', 'Headphones: ', pick('Headphones', outs.map((d) => ({ value: d.deviceId, text: d.label || 'Headphones' })), currentOut(), setSink)),
       row(button('Start practice', start, true)),
     ],
@@ -200,7 +208,7 @@ const SCREENS: Record<Screen, () => { title: string; body?: Child[] }> = {
 function minuteItems(): Item[] {
   return Array.from({ length: P.minutesMax - P.minutesMin + 1 }, (_, i) => P.minutesMin + i).map((m) => ({
     value: String(m),
-    text: m === 1 ? '1 minute' : `${m} minutes`,
+    text: `${m} minutes`,
   }));
 }
 function selectMic() {
@@ -247,7 +255,11 @@ function render(s: Screen, quiet = false) {
 async function ensureAudio() {
   audio ??= await SessionAudio.create();
   await audio.ctx.resume();
-  player ??= new BreathPlayer(audio.ctx);
+  if (!player) {
+    player = new BreathPlayer(audio.ctx);
+    player.sound = P.breathSound;
+    player.setVolume(P.breathVolume);
+  }
   beeper ??= new Beeper(audio.ctx);
 }
 
@@ -264,13 +276,45 @@ async function readDevices() {
   }
 }
 
+/**
+ * Кнопка самого браузера (Chrome и Edge с версии 153): снова спрашивает о микрофоне даже после отказа.
+ * Надпись и язык выбирает браузер. <usermedia> не подходит: он просит и камеру.
+ */
+const BrowserMic = 'HTMLMicrophoneElement' in window;
+function browserMicButton() {
+  const m = h('microphone', 'btn filled') as HTMLElement & { track?: MediaStreamTrack };
+  m.addEventListener('track', () => {
+    // этот микрофон браузер выбрал сам и со своей обработкой — открываем свой
+    m.track?.stop();
+    void allowed();
+  });
+  // разрешение могло появиться и без дорожки: микрофон занят
+  m.addEventListener('error', async () => {
+    const p = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+    if (p.state === 'granted') void allowed();
+  });
+  return m;
+}
+async function allowed() {
+  if (busy) return;
+  busy = true;
+  try {
+    await access();
+  } finally {
+    busy = false;
+  }
+}
+
 /** Запросить доступ и решить, какой микрофон взять. */
 async function access() {
   try {
-    await ensureAudio();
-    await audio!.openMic();
+    // Повторно — сразу, без ожиданий: Safari снова спросит после отказа, только если запрос идёт прямо из нажатия
+    const mic = audio?.openMic();
+    await Promise.all([mic, ensureAudio()]);
+    if (!mic) await audio!.openMic();
   } catch (e) {
     needAccess = (e as DOMException).name === 'NotFoundError';
+    blocked = isBlocked(e);
     // микрофонов нет совсем: на компьютере спрашиваем, какой человек может подключить
     const to = !needAccess ? 'denied' : platform !== 'computer' || kind === 'device' ? 'noMic' : kind ? 'plug' : screen === 'noMic' ? 'noMic' : 'ask';
     if (to !== screen || to === 'denied') render(to);
@@ -304,8 +348,9 @@ async function use(m: Mic, k: MicKind | null = kind) {
   const next = { id: m.deviceId, label: m.label, wired: k ? k === 'wired' : isWiredHeadset(m.label) };
   try {
     if (!trackIs(next)) await audio!.openMic(next.id);
-  } catch {
+  } catch (e) {
     chosen = null;
+    blocked = isBlocked(e);
     render('denied');
     return;
   }
@@ -400,7 +445,10 @@ async function start() {
     await audio.wake(() => audio!.openMic(mic.id));
     if (!trackIs(mic)) await audio.openMic(mic.id);
   } catch (e) {
-    if (e instanceof DOMException) render('denied');
+    if (e instanceof DOMException) {
+      blocked = isBlocked(e);
+      render('denied');
+    }
     return; // звук не проснулся — остаёмся здесь, кнопку можно нажать ещё раз
   }
   if (document.hidden) return;
