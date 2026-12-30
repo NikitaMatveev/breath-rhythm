@@ -255,7 +255,11 @@ function render(s: Screen, quiet = false) {
 async function ensureAudio() {
   audio ??= await SessionAudio.create();
   await audio.ctx.resume();
-  player ??= new BreathPlayer(audio.ctx);
+  if (!player) {
+    player = new BreathPlayer(audio.ctx);
+    player.sound = P.breathSound;
+    player.setVolume(P.breathVolume);
+  }
   beeper ??= new Beeper(audio.ctx);
 }
 

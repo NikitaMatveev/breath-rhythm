@@ -188,6 +188,9 @@ export const CONFIG = {
 
   // --- Страница /practice/ (на index.html не действует) ---
   practice: {
+    /** Чем дышит Whoo и насколько громко: 0.75 = referenceVolume +150%, сигнал сбоя прежний */
+    breathSound: 'sigh',
+    breathVolume: 0.75,
     /** Длительность тренировки, мин: каждая минута от и до; сначала defaultMinutes */
     minutesMin: 5,
     minutesMax: 20,
