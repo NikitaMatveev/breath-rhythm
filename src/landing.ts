@@ -55,7 +55,7 @@ main.addEventListener('touchmove', (e) => {
   go(cur + Math.sign(d));
 }, { passive: true });
 
-// ---------- клавиатура и ссылки ----------
+// ---------- клавиатура ----------
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || (e.target as Element).closest('button')) return;
   const to: Record<string, number> = {
@@ -68,11 +68,6 @@ addEventListener('keydown', (e) => {
 });
 // Tab на кнопку другого экрана показывает этот экран
 main.addEventListener('focusin', (e) => go(screens.indexOf((e.target as Element).closest('section')!)));
-main.addEventListener('click', (e) => {
-  if (!(e.target as Element).closest('a[href="#more"]')) return;
-  e.preventDefault();
-  go(1);
-});
 
 // ---------- фон ----------
 let choice = '';
