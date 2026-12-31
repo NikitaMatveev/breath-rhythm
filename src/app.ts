@@ -17,6 +17,7 @@ type SharpKey = keyof typeof CONFIG.sharpness;
 const LS = {
   sound: 'br.sound',
   labSound: 'br.labSound',
+  beep: 'br.beepQuieter',
   minutes: 'br.minutes',
   debug: 'br.debug',
   sharp: 'br.sharpness',
@@ -51,6 +52,8 @@ export interface Journal {
   /** Браузер сообщил о смене устройств: что в списке, какой микрофон работает и что сделала программа */
   deviceLog?: DeviceChange[];
   referenceVolume: number;
+  /** Нет в журналах до 31.12.2026: сигнал был CONFIG.beepVolume */
+  beepVolume?: number;
   /** Допуск «в ритме», ± с (нет в журналах до 17.12.2026: тогда 1) */
   toleranceSec: number;
   /** Любой выдох раньше эталона — сбой (нет в журналах до 28.12.2026: допуск в обе стороны) */
@@ -102,6 +105,10 @@ const savedLab = localStorage.getItem(LS.labSound);
 const labSound: SoundKey | null = savedLab && savedLab in SOUNDS && !SESSION_SOUNDS.includes(savedLab as SoundKey) ? (savedLab as SoundKey) : null;
 /** Звук эталона */
 let breathSound: SoundKey = labSound ?? (SESSION_SOUNDS.includes(savedSound) ? savedSound : 'breath');
+/** Сигнал сбоя тише на столько процентов (сравнение, см. beepQuieterPct) */
+const savedBeep = Number(localStorage.getItem(LS.beep));
+let beepQuieter: number = (CONFIG.beepQuieterPct as readonly number[]).includes(savedBeep) ? savedBeep : 0;
+const beepVolume = () => CONFIG.beepVolume / (1 + beepQuieter / 100);
 let live: LiveSession | null = null;
 let lastDownload: { wav: Blob | null; journal: Journal } | null = null;
 
@@ -169,6 +176,17 @@ seg(
     // сразу слышно новый звук, если прослушивание уже идёт
     if (clean) startTry(clean.player, clean.beeper);
     else if (player?.playing && !live) startTry(player, beeper!);
+  },
+);
+seg(
+  $('beepSeg'),
+  CONFIG.beepQuieterPct.map((p) => ({ key: String(p), label: p ? `−${p}%` : 'Как сейчас' })),
+  String(beepQuieter),
+  (k) => {
+    beepQuieter = Number(k);
+    localStorage.setItem(LS.beep, k);
+    beeper?.setVolume(beepVolume());
+    clean?.beeper.setVolume(beepVolume());
   },
 );
 const debugToggle = $<HTMLInputElement>('debugToggle');
@@ -261,6 +279,7 @@ function stopTry() {
 
 function startTry(p: BreathPlayer, b: Beeper) {
   b.cancel();
+  b.setVolume(beepVolume());
   p.sound = breathSound;
   p.nextCycleLen = () => CONFIG.warmupCycleSec;
   // сигнал сбоя тоже слышен: громкость на компьютере настраивается сразу для обоих
@@ -642,6 +661,7 @@ class LiveSession extends LiveBase {
       micLog: this.micLog,
       deviceLog: this.deviceLog,
       referenceVolume: CONFIG.referenceVolume,
+      beepVolume: beepVolume(),
       toleranceSec: this.core.scorer.toleranceSec,
       earlyFails: this.core.scorer.earlyFails,
       toleranceAdapt: this.core.scorer.toleranceAdapt ?? undefined,
@@ -689,6 +709,7 @@ $('btnStart').addEventListener('click', async () => {
   localStorage.setItem(LS.dizzySeen, '1');
   $('dizzy').hidden = true;
   player.sound = breathSound;
+  beeper.setVolume(beepVolume());
   live = new LiveSession(audio, player, beeper, selectedMic());
   $('pauseBox').hidden = true;
   $('abortDl').hidden = true;

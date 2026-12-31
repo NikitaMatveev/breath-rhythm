@@ -16,7 +16,8 @@
 > 10. 30.12.2026, экран 2: порядок — заголовок, «Start with low volume…», длительность, Mic, Headphones. Длительность 5–20 минут. «Headphones» видна и при одном выводе.
 > 11. 30.12.2026, 1а: в Chrome и Edge с версии 153 — кнопка браузера «Use microphone», в остальных — «Allow access»; обе спрашивают снова.
 >     Текст в остальных: «If your browser doesn’t ask, open the icon next to the site address and allow the microphone.» Микрофон занят: «Another app may be using it. Close it, then try again.» и [Try again].
-> 12. 30.12.2026: звук — «Дыхание 2», на 150% громче; сигнал сбоя прежний.
+> 12. 30.12.2026: звук — «Дыхание 2»; громкость с 31.12.2026 снова прежняя.
+> 13. 31.12.2026: на экранах 9 и 10 микрофон выключен, «Repeat» включает его снова.
 
 ![Схема экранов](docs/onboarding-flow.png)
 
