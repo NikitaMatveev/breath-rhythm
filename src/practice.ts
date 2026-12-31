@@ -258,7 +258,6 @@ async function ensureAudio() {
   if (!player) {
     player = new BreathPlayer(audio.ctx);
     player.sound = P.breathSound;
-    player.setVolume(P.breathVolume);
   }
   beeper ??= new Beeper(audio.ctx);
 }
@@ -322,7 +321,10 @@ async function access() {
   }
   needAccess = false;
   await readDevices();
-  await route(kind);
+  // вернули доступ после занятия — берём тот микрофон, что был
+  const same = chosen && mics.find((m) => m.deviceId === chosen!.id);
+  if (same) await use(same);
+  else await route(kind);
 }
 
 /** Перейти туда, куда велит список микрофонов. */
@@ -371,6 +373,20 @@ function back() {
 
 /** «Repeat» и «Stop» на разогреве. */
 async function ready() {
+  if (!audio?.track) {
+    // прямо из нажатия, без ожиданий: так Safari включает микрофон, не спрашивая, или спрашивает снова
+    try {
+      await audio!.openMic(chosen?.id);
+    } catch (e) {
+      if (isBlocked(e)) {
+        blocked = true;
+        render('denied');
+        return;
+      }
+      await access(); // этого микрофона больше нет или он занят
+      return;
+    }
+  }
   await readDevices();
   if (chosen && mics.some((m) => m.deviceId === chosen!.id)) render('ready');
   else await route((kind = null));
@@ -460,6 +476,7 @@ async function start() {
     onEnd: (reason) => {
       if (live !== session) return;
       finish();
+      audio!.closeMic(); // занятие кончилось — больше не слушаем; «Repeat» включит снова
       if (reason) pausedBy = reason;
       render(reason ? 'paused' : 'complete');
     },

@@ -48,6 +48,8 @@ export const CONFIG = {
   beepAttackSec: 0.04,
   /** Громкость сигнала, 0..1: выбрана на слух, на ~12,5 дБ громче выдоха эталона, см. README */
   beepVolume: 0.84,
+  /** Варианты тише для сравнения на index.html: на столько процентов дыхание громче относительно сигнала, чем сейчас; сигнал = beepVolume / (1 + p/100) */
+  beepQuieterPct: [0, 50, 100, 150, 200, 250, 300],
   /** Громкость звука перехода к основной части, 0..1 */
   chimeVolume: 0.12,
 
@@ -188,9 +190,8 @@ export const CONFIG = {
 
   // --- Страница /practice/ (на index.html не действует) ---
   practice: {
-    /** Чем дышит Whoo и насколько громко: 0.75 = referenceVolume +150%, сигнал сбоя прежний */
+    /** Чем дышит Whoo; громкость — referenceVolume, как на index.html */
     breathSound: 'sigh',
-    breathVolume: 0.75,
     /** Длительность тренировки, мин: каждая минута от и до; сначала defaultMinutes */
     minutesMin: 5,
     minutesMax: 20,
